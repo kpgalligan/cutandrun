@@ -36,6 +36,31 @@ struct ClipboardHistoryTests {
         #expect(text(" \n", at: now).snippetText == nil)
     }
 
+    @Test func moveToTopStaysWithinPinnedOrUnpinned() {
+        var history = ClipboardHistory()
+        let pinnedB = text("pinned b", at: now - day * 3, pinned: true)
+        let pinnedA = text("pinned a", at: now - day * 2, pinned: true)
+        let older = text("older", at: now - day)
+        let newer = text("newer", at: now - 60)
+        for item in [pinnedB, older, newer, pinnedA] { history.insert(item) }
+        let before = history
+
+        // Each is already the top of its own list; an unknown id does nothing.
+        for id in [pinnedA.id, newer.id, UUID()] {
+            let moved = history.moveToTop(id: id, at: now)
+            #expect(!moved)
+        }
+        #expect(history == before)
+
+        let movedPinned = history.moveToTop(id: pinnedB.id, at: now)
+        let movedOlder = history.moveToTop(id: older.id, at: now)
+        #expect(movedPinned && movedOlder)
+        let sections = history.sections(query: "", filter: .all, now: now, calendar: calendar)
+        #expect(sections.map(\.title) == ["Pinned", "Today"])
+        #expect(sections.map { $0.items.map(\.text) } == [["pinned b", "pinned a"], ["older", "newer"]])
+        #expect(sections[0].items[0].pinned)
+    }
+
     // MARK: Classifier
 
     @Test func classifierCases() {

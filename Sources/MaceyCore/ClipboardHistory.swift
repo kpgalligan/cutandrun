@@ -372,6 +372,18 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return items.remove(at: index)
     }
 
+    /// Moves a pasted item to the top of its list, pinned or unpinned, dated `date` so it is listed
+    /// under that day. Returns false when it is missing or already on top.
+    public mutating func moveToTop(id: UUID, at date: Date) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }),
+              items.firstIndex(where: { $0.pinned == items[index].pinned }) != index
+        else { return false }
+        var item = items.remove(at: index)
+        item.copiedAt = date
+        items.insert(item, at: 0)
+        return true
+    }
+
     public mutating func setPinned(_ pinned: Bool, id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].pinned = pinned

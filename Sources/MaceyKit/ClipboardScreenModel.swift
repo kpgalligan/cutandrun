@@ -187,6 +187,7 @@ public final class ClipboardScreenModel: ScreenModel {
                   let item = selectedItem, let payload = store.payload(for: item) else { return }
             clipboard.write(payload)
             paster.paste(into: target)
+            store.moveToTop(id: item.id, at: now())
         case ClipboardCommand.copy:
             copySelection()
         case ClipboardCommand.pin:

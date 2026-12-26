@@ -171,6 +171,40 @@ struct ClipboardScreenModelTests {
         #expect(store.history.items.map(\.text) == ["hello"])
     }
 
+    @Test func pasteMovesItemToTop() throws {
+        store.isEnabled = true
+        let yesterday = now - 86_400
+        for (offset, text) in ["oldest", "older", "newest"].enumerated() {
+            store.record(.text(text), source: safari, at: offset == 2 ? now - 60 : yesterday + Double(offset))
+        }
+        let screen = try open()
+        let oldest = try #require(store.history.items.last)
+        screen.select(id: oldest.id)
+
+        model.performPrimary()
+
+        #expect(clipboard.writes == [.text("oldest")])
+        #expect(store.history.items.map(\.text) == ["oldest", "newest", "older"])
+        #expect(store.history.items.first?.id == oldest.id)
+        #expect(screen.sections.first?.title == "Today")
+        #expect(screen.sections.first?.items.map(\.text) == ["oldest", "newest"])
+        let reloaded = ClipboardStore(directory: clip.directory, defaults: clip.defaults)
+        #expect(reloaded.history == store.history)
+    }
+
+    @Test func pasteOfFirstItemAndCopyKeepOrder() throws {
+        record(["first", "second"])
+        let before = store.history
+        let screen = try open()
+        model.performPrimary()
+        #expect(store.history == before)
+
+        screen.select(id: try #require(store.history.items.last?.id))
+        screen.perform(command: ClipboardCommand.copy)
+        #expect(clipboard.writes == [.text("second"), .text("first")])
+        #expect(store.history == before)
+    }
+
     @Test func missingImageFilePastesNothing() throws {
         store.isEnabled = true
         let png = ClipFixture.png()
