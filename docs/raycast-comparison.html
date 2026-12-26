@@ -10,18 +10,19 @@ details{padding:.7rem 0;border-top:1px solid #d7dfdc}summary{cursor:pointer;font
 input,select,button{font:inherit;font-size:.88rem;border-radius:6px;border:1px solid transparent;background:#fff;color:#143635;max-width:100%;padding:.52rem}input[type=search]{flex:1 1 175px;min-width:0}select{max-width:230px}label{font-size:.86rem;white-space:nowrap;cursor:pointer}input[type=checkbox]{accent-color:#dcad52}button{cursor:pointer;background:#d5f6e6;font-weight:600}button:hover{background:white}output{margin-left:auto;font-size:.87rem;font-variant-numeric:tabular-nums}*:focus-visible{outline:3px solid #e29325;outline-offset:2px}
 table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text-align:left;margin:1rem 0;background:white}td,th{padding:13px 12px;vertical-align:top;border-bottom:1px solid #dfe6e3;overflow-wrap:anywhere}th{background:#e4ebe8;font-size:.8rem;color:#365350}tr:hover td{background:#f1f9f5}.area{margin:2.1rem 0 2.8rem}.area p{font-size:.83rem;max-width:none;color:#4a5d66;margin-bottom:.25rem;overflow-wrap:anywhere}.area td:first-child{width:18%;font-weight:620}.area td:nth-child(2),.area td:nth-child(3){width:7%;font-size:.81rem;white-space:nowrap}.area td:nth-child(4){width:31%}.area td:last-child{background:#fcfffc}.area b{display:inline-block;padding:2px 7px;border-radius:5px}.Present{color:#006248;background:#d9f3e9}.Partial{color:#845400;background:#ffedc9}.Missing{color:#942f3c;background:#fce4e7}
 [hidden]{display:none!important}
+#recommend th{overflow-wrap:normal}#recommend th:first-child{min-width:72px;width:72px}
 @media(max-width:1020px){#filters{position:static}body{padding:2rem 3%}:root{scroll-padding-top:8px}}
 @media(max-width:780px){.area table,.area tbody,.area td{display:block;width:100%!important}.area thead{display:none}.area tr{display:flex;flex-wrap:wrap;border-top:4px solid #e4ebe8;padding:.55rem}.area td{padding:5px;border:none}.area td:nth-child(2),.area td:nth-child(3){width:auto!important;align-self:center}.area td:nth-child(4):before,.area td:nth-child(5):before{display:block;font-weight:650;font-size:.8rem;color:#536861}.area td:nth-child(4):before{content:'Raycast for Mac'}.area td:nth-child(5):before{content:'Cut and Run'}td,th{padding:6px}details table{font-size:.8rem}select{max-width:100%;flex:1}input[type=search]{flex-basis:100%}}
 @media print{#filters,.area p:last-child{display:none}body{padding:0}tr{break-inside:avoid}h2{break-after:avoid}table{font-size:10pt}}
 </style><body><main><section id="cut-and-run-vs-raycast-for-mac" class="level1">
 <header><p>MACOS &nbsp; / &nbsp; FEATURE REVIEW</p><h1>Cut and Run <span>vs.</span> Raycast</h1></header>
-<p><strong>Feature review · 25 December 2026</strong> · Cut and Run <code>df964ac</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
-<p><strong>124 workflows reviewed</strong> · 15 present · 46 partial · 63 missing. At <code>0ca6593</code> the same rows counted 12 present, 33 partial and 79 missing. 16 workflows moved out of Missing. Some existing partial workflows also gained features, such as inline Quick Look and clipboard exclusions. Each row counts equally regardless of effort.</p>
-<p>Cut and Run now covers the six original starting points. You can pin an editor, search a site by alias, preview files, bring over snippets, convert measurements and run a local script. The first remaining questions for daily use are how to keep those settings safe and how to get the right result with fewer keystrokes.</p>
-<p><strong>This snapshot precedes the next implementation round.</strong> The priorities below describe proposed work. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
+<p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
+<p><strong>124 workflows reviewed</strong> · 18 present · 47 partial · 59 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, four workflows moved out of Missing and two moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
+<p>Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.</p>
+<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
 
-<p>The <strong>★</strong> marks 13 workflows behind these priorities. The examples are acceptance tests for future work.</p>
+<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests for future work.</p>
 <table>
 <thead>
 <tr>
@@ -33,28 +34,28 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tbody>
 <tr>
 <td>1</td>
-<td><a href="#preferences-and-maintenance">Start at login</a> and <a href="#backup-sync-and-organizations">protect settings</a></td>
-<td>Opt in to login startup. Back up a customized launcher and restore it after a change. A broken backup leaves the current setup intact.</td>
+<td><a href="#clipboard-history">Keep copied formatting</a></td>
+<td>Copy styled text, then paste it from history with its formatting. Paste it again as plain text with a shortcut.</td>
 </tr>
 <tr>
 <td>2</td>
-<td><a href="#search-and-ranking">Learn search preferences</a></td>
-<td>Choose the second app for <code>te</code> several times. It should lead for that query. Hide a noisy result, bring it back and reset learned choices.</td>
+<td><a href="#clipboard-history">Reach and keep more clips</a></td>
+<td>Copy, pin, delete or open a clip with one shortcut. Keep 1,000 clips or choose more, and see how much space history uses.</td>
 </tr>
 <tr>
 <td>3</td>
-<td><a href="#applications-and-navigation">Switch windows</a> and <a href="#window-management">manage layouts</a></td>
-<td>Find an open document by title, activate it and cycle the window through preferred sizes and gaps.</td>
+<td><a href="#clipboard-history">Find text in images</a></td>
+<td>Search for a word that appears only inside a copied screenshot, then copy the text out. Nothing leaves the Mac.</td>
 </tr>
 <tr>
 <td>4</td>
-<td><a href="#files-and-screenshots">Navigate files</a></td>
-<td>Open a folder in the panel, go up a level and open the selected directory in Terminal.</td>
+<td><a href="#clipboard-history">Paste sequentially</a></td>
+<td>Copy three items, then press one hotkey three times to paste them from newest to oldest.</td>
 </tr>
 <tr>
 <td>5</td>
-<td><a href="#extensions-and-automation">Expand script support</a></td>
-<td>Read compatible metadata, show a custom icon and prompt for multiple arguments from a shortcut.</td>
+<td><a href="#clipboard-history">Edit and clean up clips</a></td>
+<td>Fix a typo in a clip before pasting it. Rename a pinned clip. Delete everything copied in the last 15 minutes.</td>
 </tr>
 <tr>
 <td>6</td>
@@ -64,16 +65,16 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tbody>
 </table>
 <p><strong>Defaults worth preserving</strong></p>
-<p>Recording clipboard history, expanding keywords and enabling the default window shortcuts are opt-in. Individual custom window hotkeys work independently of that last toggle. Ask AI uses a personal Anthropic key and needs no launcher subscription. The provider can charge for requests.</p>
+<p>Launch at login, clipboard history, keyword expansion, the default window shortcuts, tiling gaps and size cycling are all off until you turn them on. Individual custom window hotkeys work without the default set. Return pastes until you choose copying, and a blocked paste explains why. Ask AI uses a personal Anthropic key and needs no launcher subscription. The provider can charge for requests.</p>
 </section>
 </details><details id="reading"><summary>Scope, access labels and verification</summary><section id="how-to-read-the-comparison" class="level2">
 
 <ul>
-<li><strong>Present</strong> means the named task has a working path in code. <strong>Partial</strong> means part of that task exists with the listed limits. <strong>Missing</strong> means no equivalent built-in path was found. Merely launching another app or writing a general AI prompt does not count as an integration.</li>
+<li><strong>Present</strong> means the named task has a working path in code. It can still lack a smaller option from the Raycast column, and its text says which. <strong>Partial</strong> means part of that task exists with the listed limits. <strong>Missing</strong> means no equivalent built-in path was found. Merely launching another app or writing a general AI prompt does not count as an integration.</li>
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Reviewed the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>0ca6593</code>. The 28 catalog entries include 17 layouts, six screens, three system commands, Settings and one fallback-only web search. For this revision, 369 Swift tests passed in 31 suites and the Debug app built. Isolated AppKit checks used temporary data. Script folder confirmation was simulated. Live login, system lock and sleep, permissions, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 31 catalog entries include 17 layouts, nine screens, three system commands, Settings and one fallback-only web search. For this revision, 568 Swift tests passed in 40 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -90,9 +91,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tbody>
 <tr>
 <td><a href="#search-and-ranking">Search and ranking</a></td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
 <td style="text-align: right;">4</td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
 </tr>
 <tr>
 <td><a href="#actions-and-shortcuts">Actions and shortcuts</a></td>
@@ -102,14 +103,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#applications-and-navigation">Applications and navigation</a></td>
-<td style="text-align: right;">1</td>
+<td style="text-align: right;">2</td>
 <td style="text-align: right;">3</td>
-<td style="text-align: right;">4</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td><a href="#files-and-screenshots">Files and screenshots</a></td>
-<td style="text-align: right;">1</td>
-<td style="text-align: right;">4</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
 <td style="text-align: right;">3</td>
 </tr>
 <tr>
@@ -139,8 +140,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tr>
 <td><a href="#window-management">Window management</a></td>
 <td style="text-align: right;">2</td>
-<td style="text-align: right;">1</td>
-<td style="text-align: right;">5</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td><a href="#system-and-personal-tools">System and personal tools</a></td>
@@ -192,9 +193,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><strong>All workflows</strong></td>
-<td style="text-align: right;"><strong>15</strong></td>
-<td style="text-align: right;"><strong>46</strong></td>
-<td style="text-align: right;"><strong>63</strong></td>
+<td style="text-align: right;"><strong>18</strong></td>
+<td style="text-align: right;"><strong>47</strong></td>
+<td style="text-align: right;"><strong>59</strong></td>
 </tr>
 </tbody>
 </table>
@@ -209,7 +210,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </div><p id="empty" hidden>No matching workflows. Try fewer filters.</p><section id="search-and-ranking" class="level2 area">
 <h2>Search and ranking</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/search-bar">Search bar</a> · <a href="https://manual.raycast.com/settings">Settings</a> · <a href="https://manual.raycast.com/keyboard-shortcuts">Keyboard shortcuts</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyCore/FuzzyMatcher.swift">FuzzyMatcher</a> · <a href="../Sources/MaceyCore/UsageHistory.swift">UsageHistory</a> · <a href="../Sources/MaceyKit/RootScreenModel.swift">RootScreenModel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyCoreTests/RootSearchTests.swift">RootSearchTests</a> · <a href="../Tests/MaceyKitTests/RootScreenModelTests.swift">RootScreenModelTests</a> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/LauncherPreferences.swift">LauncherPreferences</a> · <a href="../Sources/MaceyKit/Views/LauncherSettingsView.swift">LauncherSettingsView</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyCore/FuzzyMatcher.swift">FuzzyMatcher</a> · <a href="../Sources/MaceyCore/UsageHistory.swift">UsageHistory</a> · <a href="../Sources/MaceyKit/RootScreenModel.swift">RootScreenModel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyCoreTests/RootSearchTests.swift">RootSearchTests</a> · <a href="../Tests/MaceyKitTests/RootScreenModelTests.swift">RootScreenModelTests</a> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/LauncherPreferences.swift">LauncherPreferences</a> · <a href="../Sources/MaceyKit/Views/LauncherSettingsView.swift">LauncherSettingsView</a> · <a href="../Sources/MaceyCore/ScriptMetadata.swift">ScriptMetadata</a> · <a href="../Tests/MaceyCoreTests/UsageHistoryTests.swift">UsageHistoryTests</a> · <a href="../docs/launcher-settings.md">Launcher guide</a></p>
 <table>
 <thead>
 <tr>
@@ -229,11 +230,11 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td>⌥Space by default. Searches ignore case and accents, favor exact names and prefixes, and recognize initials and scattered letters.</td>
 </tr>
 <tr>
-<td>★ Learn which result I mean</td>
+<td>Learn which result I mean</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Learn choices for each query, including matches on keywords and subtitles. Adjust sensitivity and reset a result’s ranking.</td>
-<td>Scores use titles and a global count and recency boost by result ID. Opening a screen records no use. Choosing Show in Finder can boost an app. There is no per-query learning, reset or sensitivity setting.</td>
+<td>Choosing the same app or command twice in a row for a 2 to 12 letter search puts it ahead of other title matches. Reset Ranking clears all learned choices and counts. No keyword or subtitle learning, sensitivity setting or reset for one result.</td>
 </tr>
 <tr>
 <td>Start with an empty search</td>
@@ -254,28 +255,28 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Cycle through earlier queries with the arrow keys and clear that history.</td>
-<td>Up and down stop at the list boundaries. Usage records store IDs, dates and counts, with no query strings.</td>
+<td>Up and down stop at the list boundaries. Usage data stores result IDs, dates and counts, plus hashed digests of short searches for ranking. No readable query history is kept, so earlier searches cannot be recalled.</td>
 </tr>
 <tr>
 <td>Choose fallback commands</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Pick and reorder destinations for unmatched text, including commands that take arguments.</td>
-<td>Reorder Ask AI, Search Files and Google in Launcher. File hits alone still allow fallbacks. No custom fallback targets or removal.</td>
+<td>Reorder Ask AI, Search Files and Search the Web in Launcher. Hide can drop Ask AI or Search Files, which also removes them from root search. Search the Web cannot be removed. File hits alone still allow fallbacks, and custom targets cannot be added.</td>
 </tr>
 <tr>
-<td>★ Choose search sources</td>
-<td><b class="Missing">Missing</b></td>
+<td>Choose search sources</td>
+<td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Include or remove files and contacts, disable individual commands or hide apps.</td>
-<td>The catalog controls which commands appear. No individual hide or restore control for apps and commands. Disabling history leaves Clipboard History searchable.</td>
+<td>Settings → Launcher can Hide any app or listed command from root results, suggestions and fallbacks, then Show it again. Hotkeys for hidden items still work. File results cannot be turned off, contacts are not searched, and scripts and Quicklinks have no Hide control.</td>
 </tr>
 <tr>
 <td>Enter command arguments</td>
-<td><b class="Partial">Partial</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Collect up to three inline values, including text, passwords and menu choices.</td>
-<td>Quicklinks take one search term via an alias. Script Commands asks for a single text argument on a separate screen. No multi-field, password or choice controls.</td>
+<td>Scripts with Raycast metadata collect up to three text, password or dropdown values on the script’s screen. Tab moves between fields and blank required fields are flagged. Quicklinks take one search term via an alias. Script values cannot be typed in the root search bar.</td>
 </tr>
 </tbody>
 </table>
@@ -284,7 +285,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="actions-and-shortcuts" class="level2 area">
 <h2>Actions and shortcuts</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/action-panel">Action panel</a> · <a href="https://manual.raycast.com/command-aliases-and-hotkeys">Aliases and hotkeys</a> · <a href="https://manual.raycast.com/keyboard-shortcuts">Keyboard shortcuts</a> · <a href="https://manual.raycast.com/hyper-key">Hyper key</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/HotKey.swift">HotKey</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SearchField.swift">SearchField</a> · <a href="../Sources/MaceyKit/Views/ActionsOverlay.swift">ActionsOverlay</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Sources/MaceyCore/WindowLayout.swift">WindowLayout</a> · <a href="../Sources/MaceyKit/Views/LauncherSettingsView.swift">LauncherSettingsView</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/HotKey.swift">HotKey</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SearchField.swift">SearchField</a> · <a href="../Sources/MaceyKit/Views/ActionsOverlay.swift">ActionsOverlay</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Sources/MaceyCore/WindowLayout.swift">WindowLayout</a> · <a href="../Sources/MaceyKit/Views/LauncherSettingsView.swift">LauncherSettingsView</a> · <a href="../Sources/MaceyKit/DirectoryBrowserScreenModel.swift">DirectoryBrowserScreenModel</a> · <a href="../Sources/MaceyKit/ScriptStore.swift">ScriptStore</a> · <a href="../docs/script-commands.md">Script guide</a></p>
 <table>
 <thead>
 <tr>
@@ -311,11 +312,11 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td>Open ⌘K and type to filter actions by title. Escape returns to the query. Actions remain flat and shortcut recording opens Settings.</td>
 </tr>
 <tr>
-<td>Run secondary actions</td>
+<td>★ Run secondary actions</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Use dedicated keys for secondary and tertiary actions, plus common operations such as copying a path.</td>
-<td>⌘Return depends on the screen and can continue a chat. Use ⌘K for Reveal in Finder or Preview. Snippet screens add ⌘N, ⌘E and ⌘S in context.</td>
+<td>⌘Return browses a selected folder, shows the item in Finder from Browse Folders, or continues a chat. ⌘T opens Terminal in Browse Folders and snippet screens use ⌘N, ⌘E and ⌘S. App results have no second key, and Copy Path always needs ⌘K.</td>
 </tr>
 <tr>
 <td>Move through long lists</td>
@@ -329,14 +330,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Set, change and remove app and command aliases. Prefixes help find commands and a space can start an argument.</td>
-<td>Set, clear or restore exact aliases for apps and commands under Launcher. Quicklinks can use an alias with a search term. No general prefix matching on aliases or argument forms.</td>
+<td>Set, clear or restore exact aliases for apps and commands under Launcher. A Quicklink alias can take a search term. Aliases do not match by prefix or pass arguments to commands, and scripts cannot have one.</td>
 </tr>
 <tr>
 <td>Record command hotkeys</td>
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Bind a global shortcut to a command, detect conflicts and clear the binding.</td>
-<td>The launcher, 27 listed commands and indexed apps can have global bindings. Conflict handling protects the launcher. Individual scripts and Quicklinks lack bindings.</td>
+<td>The launcher, 30 listed commands, indexed apps and individual scripts can have global bindings. A script’s hotkey opens its screen, where Return runs it. Conflict handling protects the launcher. Quicklinks lack bindings.</td>
 </tr>
 <tr>
 <td>Discover useful bindings</td>
@@ -366,7 +367,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="applications-and-navigation" class="level2 area">
 <h2>Applications and navigation</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/applications">Applications</a> · <a href="https://manual.raycast.com/search-bar">Search bar</a> · <a href="https://manual.raycast.com/auto-quit">Auto quit</a> · <a href="https://manual.raycast.com/navigation">Navigation</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/AppIndexer.swift">AppIndexer</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/HotKey.swift">HotKey</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/WindowManager.swift">WindowManager</a> · <a href="../Tests/MaceyCoreTests/AppIndexerTests.swift">AppIndexerTests</a> · <a href="../Sources/MaceyKit/PasteService.swift">PasteService</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/AppIndexer.swift">AppIndexer</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/HotKey.swift">HotKey</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/WindowManager.swift">WindowManager</a> · <a href="../Tests/MaceyCoreTests/AppIndexerTests.swift">AppIndexerTests</a> · <a href="../Sources/MaceyKit/PasteService.swift">PasteService</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Sources/MaceyKit/WindowSwitcherScreenModel.swift">WindowSwitcherScreenModel</a> · <a href="../Tests/MaceyKitTests/WindowSwitcherTests.swift">WindowSwitcherTests</a> · <a href="../docs/window-management.md">Window guide</a></p>
 <table>
 <thead>
 <tr>
@@ -418,14 +419,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Set an inactivity timeout per app, deferring quits during use, recording or supported playback.</td>
-<td>Front-app tracking supports paste and layouts only. No idle rules or quit service.</td>
+<td>Front-app tracking serves paste, snippets, layouts, window switching and clipboard exclusions. No inactivity timeout or automatic quit.</td>
 </tr>
 <tr>
-<td>★ Switch windows by title</td>
-<td><b class="Missing">Missing</b></td>
+<td>Switch windows by title</td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Find an open window by title or app, activate it, minimize, close or enter full screen.</td>
-<td>Window Management lists positions. It cannot list windows or select a different document.</td>
+<td>Switch Windows filters open windows by title or app. Return activates one, restoring it if minimized, and ⌘K can minimize or close it. It needs Accessibility and can miss windows on other Spaces. There is no full-screen action.</td>
 </tr>
 <tr>
 <td>Search app menus</td>
@@ -441,7 +442,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="files-and-screenshots" class="level2 area">
 <h2>Files and screenshots</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/file-search">File search</a> · <a href="https://manual.raycast.com/search-bar">Search bar</a> · <a href="https://manual.raycast.com/screenshots">Screenshots</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/RootScreenModel.swift">RootScreenModel</a> · <a href="../Sources/MaceyKit/FileSearchScreenModel.swift">FileSearchScreenModel</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/Views/LauncherRootView.swift">LauncherRootView</a> · <a href="../Tests/MaceyKitTests/RootScreenModelTests.swift">RootScreenModelTests</a> · <a href="../Sources/MaceyKit/Views/FilePreviewView.swift">FilePreviewView</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/RootScreenModel.swift">RootScreenModel</a> · <a href="../Sources/MaceyKit/FileSearchScreenModel.swift">FileSearchScreenModel</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/Views/LauncherRootView.swift">LauncherRootView</a> · <a href="../Tests/MaceyKitTests/RootScreenModelTests.swift">RootScreenModelTests</a> · <a href="../Sources/MaceyKit/Views/FilePreviewView.swift">FilePreviewView</a> · <a href="../Sources/MaceyCore/DirectoryBrowser.swift">DirectoryBrowser</a> · <a href="../Sources/MaceyKit/DirectoryBrowserScreenModel.swift">DirectoryBrowserScreenModel</a> · <a href="../Tests/MaceyKitTests/DirectoryBrowserScreenTests.swift">DirectoryBrowserScreenTests</a> · <a href="../docs/file-navigation.md">File guide</a></p>
 <table>
 <thead>
 <tr>
@@ -461,18 +462,18 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td>Ordinary filename queries of two or more characters use Spotlight. Up to five file hits follow matching commands, apps, scripts and links within the 50-row cap. Search Files offers up to 50 results. Explicit paths bypass filename matching.</td>
 </tr>
 <tr>
-<td>★ Find recent files and inspect results</td>
+<td>Find recent files and inspect results</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Show recent files on empty input, metadata in Search Files and Quick Look previews.</td>
 <td>Results show names, icons and parent paths. Use Preview in ⌘K for inline Quick Look and Escape to return. No recent list on empty Search Files or dedicated metadata pane.</td>
 </tr>
 <tr>
-<td>★ Navigate by path</td>
-<td><b class="Partial">Partial</b></td>
+<td>Navigate by path</td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Open a typed path in Finder, browse folders, move up to the parent and sort by name or dates.</td>
-<td>Enter an absolute path or <code>~/Downloads</code> to resolve a file or folder directly. Opening a directory hands off to Finder. No in-panel traversal or sorting.</td>
+<td>Enter a path such as <code>~/Downloads</code>. Return opens a folder in Finder and ⌘Return browses it in the panel. In Browse Folders, Tab enters a folder, ⇧Tab goes up and typing filters. Lists show up to 100 items by name, with no date sorting or hidden items.</td>
 </tr>
 <tr>
 <td>Control indexing</td>
@@ -489,11 +490,11 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td>The predicate tests the filesystem name only. A phrase unique to the document body cannot match.</td>
 </tr>
 <tr>
-<td>★ Act on a file</td>
+<td>Act on a file</td>
 <td><b class="Partial">Partial</b></td>
 <td>Mixed</td>
 <td>Preview, duplicate, share, save a Quicklink or open a folder in Terminal. AI users can attach a file.</td>
-<td>Open, Reveal in Finder, Copy Path and Preview work. No duplicate, share, create-link, Terminal or AI attachment action on a file.</td>
+<td>Open, Reveal in Finder, Copy Path and Preview work. Folder results offer Open in Terminal. In Browse Folders, ⌘T opens Terminal at a selected folder or the folder holding a selected file. No duplicate, share, create-link or AI attachment action.</td>
 </tr>
 <tr>
 <td>Browse captures</td>
@@ -516,7 +517,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="urls-and-quicklinks" class="level2 area">
 <h2>URLs and Quicklinks</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/search-bar">Search bar</a> · <a href="https://manual.raycast.com/quicklinks">Quicklinks</a> · <a href="https://manual.raycast.com/dynamic-placeholders">Dynamic placeholders</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/SnippetTemplate.swift">SnippetTemplate</a> · <a href="../Sources/MaceyCore/LauncherPreferences.swift">LauncherPreferences</a> · <a href="../Sources/MaceyKit/Views/QuicklinksSettingsView.swift">QuicklinksSettingsView</a> · <a href="../Tests/MaceyCoreTests/QuicklinkTests.swift">QuicklinkTests</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/SnippetTemplate.swift">SnippetTemplate</a> · <a href="../Sources/MaceyCore/LauncherPreferences.swift">LauncherPreferences</a> · <a href="../Sources/MaceyKit/Views/QuicklinksSettingsView.swift">QuicklinksSettingsView</a> · <a href="../Tests/MaceyCoreTests/QuicklinkTests.swift">QuicklinkTests</a> · <a href="../Sources/MaceyKit/ConfigurationBackup.swift">ConfigurationBackup</a> · <a href="../docs/launcher-settings.md">Launcher guide</a></p>
 <table>
 <thead>
 <tr>
@@ -554,7 +555,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Autofill from a tab or clipboard, organize with tags and icons, pin, hide, duplicate and import or export links.</td>
-<td>Add, edit, delete and pin links in Settings → Quicklinks. No autofill, tags, duplicate action, custom icons or link transfer.</td>
+<td>Add, edit, delete and pin links in Settings → Quicklinks. Launcher backup in Settings → General exports and restores all links, but only with your other launcher settings. No autofill, tags, custom icons, hide or duplicate action, or link-only import.</td>
 </tr>
 </tbody>
 </table>
@@ -645,7 +646,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="clipboard-history" class="level2 area">
 <h2>Clipboard history</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/clipboard-history">Clipboard history</a> · <a href="https://www.raycast.com/pricing">Plans</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/ClipboardHistory.swift">ClipboardHistory</a> · <a href="../Sources/MaceyKit/ClipboardStore.swift">ClipboardStore</a> · <a href="../Sources/MaceyKit/PasteboardWatcher.swift">PasteboardWatcher</a> · <a href="../Sources/MaceyKit/ClipboardScreenModel.swift">ClipboardScreenModel</a> · <a href="../Sources/MaceyKit/Views/ClipboardView.swift">ClipboardView</a> · <a href="../Sources/MaceyKit/PasteService.swift">PasteService</a> · <a href="../Tests/MaceyKitTests/ClipboardStoreTests.swift">ClipboardStoreTests</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/ClipboardHistory.swift">ClipboardHistory</a> · <a href="../Sources/MaceyKit/ClipboardStore.swift">ClipboardStore</a> · <a href="../Sources/MaceyKit/PasteboardWatcher.swift">PasteboardWatcher</a> · <a href="../Sources/MaceyKit/ClipboardScreenModel.swift">ClipboardScreenModel</a> · <a href="../Sources/MaceyKit/Views/ClipboardView.swift">ClipboardView</a> · <a href="../Sources/MaceyKit/PasteService.swift">PasteService</a> · <a href="../Tests/MaceyKitTests/ClipboardStoreTests.swift">ClipboardStoreTests</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/PasteSettings.swift">PasteSettings</a> · <a href="../Sources/MaceyKit/PasteAccessScreenModel.swift">PasteAccessScreenModel</a> · <a href="../Tests/MaceyKitTests/PasteAccessTests.swift">PasteAccessTests</a></p>
 <table>
 <thead>
 <tr>
@@ -662,17 +663,17 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Search, preview, pin, copy, paste into the active app and delete individual entries.</td>
-<td>Opt in first. The list groups pins and recent days, merges duplicates, previews contents and shows source and time. Paste uses Accessibility. Copy is available separately.</td>
+<td>Opt in first. The list groups pins and recent days, merges duplicates, previews contents and shows source and time. Paste needs Accessibility, and without it a prompt explains how to allow it or switch to copying. Copy is available separately.</td>
 </tr>
 <tr>
-<td>Filter by kind</td>
+<td>★ Filter by kind</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Distinguish text, emails, links, colors, images and files.</td>
 <td>Search checks contents, source app and type. Tab cycles filters. Code is classified but grouped with text. Links require HTTP(S), colors require RGB hex and email has no filter.</td>
 </tr>
 <tr>
-<td>Preserve copied formats</td>
+<td>★ Preserve copied formats</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Keep source representations together and pick a format when pasting, including rich text, HTML or plain text.</td>
@@ -686,14 +687,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td>Exclude apps by bundle ID. Attribution uses the observed foreground app, so the true writer can differ. Unknown sources are skipped when exclusions exist. Concealed, transient, generated and self-marked copies stay excluded.</td>
 </tr>
 <tr>
-<td>Limit retention</td>
+<td>★ Limit retention</td>
 <td><b class="Partial">Partial</b></td>
 <td>Mixed</td>
 <td>Free offers periods from one day through three months. Pro adds six months, a year and unlimited retention.</td>
 <td>Choose 1, 7, 30 or 90 days or no age limit. Up to 200 unpinned entries remain. Pins survive expiry. Recording stays opt-in. No six-month or one-year option.</td>
 </tr>
 <tr>
-<td>Clear a time range</td>
+<td>★ Clear a time range</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Delete entries from a recent interval or clear the entire history.</td>
@@ -704,24 +705,24 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Choose paste or copy as primary, prefer plain text and optionally promote reused entries.</td>
-<td>The target and permission state determine the first action. Reusing an item does not move it to the top.</td>
+<td>Settings → General → Paste has Copy to Clipboard instead of pasting, which makes Return copy. A pasted item moves to the top of its pinned or unpinned group, with no off switch. Copying from history does not move it. Text always pastes plain.</td>
 </tr>
 <tr>
-<td>Reuse a clip as a snippet</td>
+<td>★ Reuse a clip as a snippet</td>
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Edit or rename entries, share them or turn frequently used text into a snippet.</td>
 <td>Create Snippet opens the editor from a text clip with its contents preserved. Existing drafts are protected. Renaming, editing and sharing the original item remain unavailable.</td>
 </tr>
 <tr>
-<td>Search and extract image contents</td>
+<td>★ Search and extract image contents</td>
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Search by recognized words, copy text from an image or decode a QR code.</td>
 <td>Image previews show pixels and dimensions. Text inside the image cannot match.</td>
 </tr>
 <tr>
-<td>Paste sequentially</td>
+<td>★ Paste sequentially</td>
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Walk backward through copies with repeated invocations, optional line breaks and a timeout or manual reset.</td>
@@ -741,7 +742,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="snippets-and-placeholders" class="level2 area">
 <h2>Snippets and placeholders</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/snippets">Snippets</a> · <a href="https://manual.raycast.com/dynamic-placeholders">Dynamic placeholders</a> · <a href="https://manual.raycast.com/import-export">Import and export</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/Snippets.swift">Snippets</a> · <a href="../Sources/MaceyCore/SnippetTemplate.swift">SnippetTemplate</a> · <a href="../Sources/MaceyKit/SnippetStore.swift">SnippetStore</a> · <a href="../Sources/MaceyKit/SnippetEditorModel.swift">SnippetEditorModel</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/SnippetExpander.swift">SnippetExpander</a> · <a href="../Sources/MaceyKit/SnippetInserter.swift">SnippetInserter</a> · <a href="../Tests/MaceyKitTests/SnippetServicesTests.swift">SnippetServicesTests</a> · <a href="../Sources/MaceyCore/SnippetTransfer.swift">SnippetTransfer</a> · <a href="../Sources/MaceyKit/Views/SnippetSettingsView.swift">SnippetSettingsView</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/Snippets.swift">Snippets</a> · <a href="../Sources/MaceyCore/SnippetTemplate.swift">SnippetTemplate</a> · <a href="../Sources/MaceyKit/SnippetStore.swift">SnippetStore</a> · <a href="../Sources/MaceyKit/SnippetEditorModel.swift">SnippetEditorModel</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/SnippetExpander.swift">SnippetExpander</a> · <a href="../Sources/MaceyKit/SnippetInserter.swift">SnippetInserter</a> · <a href="../Tests/MaceyKitTests/SnippetServicesTests.swift">SnippetServicesTests</a> · <a href="../Sources/MaceyCore/SnippetTransfer.swift">SnippetTransfer</a> · <a href="../Sources/MaceyKit/Views/SnippetSettingsView.swift">SnippetSettingsView</a> · <a href="../Sources/MaceyKit/PasteSettings.swift">PasteSettings</a> · <a href="../Sources/MaceyKit/PasteAccessScreenModel.swift">PasteAccessScreenModel</a></p>
 <table>
 <thead>
 <tr>
@@ -758,7 +759,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Create, edit, delete, search, copy and paste reusable text with an optional expansion keyword.</td>
-<td>Search Snippets supports these operations, groups by folder and keeps an unfinished draft when the panel closes. ⌘N creates and ⌘E edits.</td>
+<td>Search Snippets supports these operations, groups by folder and keeps an unfinished draft when the panel closes. ⌘N creates and ⌘E edits. Paste needs Accessibility. Without it, a prompt explains how to allow it or switch to copying.</td>
 </tr>
 <tr>
 <td>Find a template</td>
@@ -772,7 +773,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Start creation directly from root, duplicate a snippet, warn before deletion and select the primary action.</td>
-<td>Start in Search Snippets or create from a text clip. No direct root creation command, duplication or default copy/paste preference.</td>
+<td>Start in Search Snippets or create from a text clip. Settings → General → Paste sets whether Return pastes or copies, shared with clipboard history. No direct root creation command or duplication, and Delete Snippet acts without a warning.</td>
 </tr>
 <tr>
 <td>Expand immediately</td>
@@ -823,7 +824,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="window-management" class="level2 area">
 <h2>Window management</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/window-management">Window management</a> · <a href="https://www.raycast.com/core-features/window-management">Mac window commands</a> · <a href="https://manual.raycast.com/navigation">Navigation</a> · <a href="https://www.raycast.com/pricing">Plans</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/WindowLayout.swift">WindowLayout</a> · <a href="../Sources/MaceyKit/WindowManager.swift">WindowManager</a> · <a href="../Sources/MaceyKit/WindowsScreenModel.swift">WindowsScreenModel</a> · <a href="../Sources/MaceyKit/Views/WindowsView.swift">WindowsView</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Tests/MaceyCoreTests/WindowLayoutTests.swift">WindowLayoutTests</a> · <a href="../Tests/MaceyKitTests/WindowManagerTests.swift">WindowManagerTests</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/WindowLayout.swift">WindowLayout</a> · <a href="../Sources/MaceyKit/WindowManager.swift">WindowManager</a> · <a href="../Sources/MaceyKit/WindowsScreenModel.swift">WindowsScreenModel</a> · <a href="../Sources/MaceyKit/Views/WindowsView.swift">WindowsView</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Tests/MaceyCoreTests/WindowLayoutTests.swift">WindowLayoutTests</a> · <a href="../Tests/MaceyKitTests/WindowManagerTests.swift">WindowManagerTests</a> · <a href="../Sources/MaceyKit/WindowSettings.swift">WindowSettings</a> · <a href="../Sources/MaceyCore/SavedLayout.swift">SavedLayout</a> · <a href="../Sources/MaceyKit/WindowArranger.swift">WindowArranger</a> · <a href="../Sources/MaceyKit/SavedLayoutsScreenModel.swift">SavedLayoutsScreenModel</a> · <a href="../Tests/MaceyKitTests/SavedLayoutsTests.swift">SavedLayoutsTests</a> · <a href="../docs/window-management.md">Window guide</a></p>
 <table>
 <thead>
 <tr>
@@ -847,7 +848,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Restore prior size and position.</td>
-<td>Keeps one previous frame per window for up to 50 windows in memory. Restore consumes the saved frame.</td>
+<td>Keeps one previous frame per window for up to 50 windows in memory. Restore consumes the saved frame. After size cycling it returns to the frame before the first step. Restoring a saved layout is not recorded, so it has no undo.</td>
 </tr>
 <tr>
 <td>Move across displays</td>
@@ -861,14 +862,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Maximize one axis, move to an edge, toggle native full screen, use fourths or sixths, or type a size or position.</td>
-<td>Maximize fills the usable display area. There is no native full-screen toggle, partial maximize or numeric input.</td>
+<td>Maximize fills the usable display area, less any gap you set. No native full-screen toggle, one-axis maximize, move to an edge without resizing, column fourths, sixths, or typed size and position.</td>
 </tr>
 <tr>
-<td>★ Adjust tiling behavior</td>
-<td><b class="Missing">Missing</b></td>
+<td>Adjust tiling behavior</td>
+<td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Set screen and window gaps, cycle sizes on repeat, leave room for Stage Manager and choose shortcut presets.</td>
-<td>Fixed fractions of the visible frame. Repeating a layout targets the same rectangle.</td>
+<td>Settings → General sets one gap of 0 to 64 points around and between windows, and can cycle repeated halves through one half, two thirds and one third. Both are off by default. No separate screen gap, Stage Manager allowance or choice of shortcut presets.</td>
 </tr>
 <tr>
 <td>Choose a grid region</td>
@@ -882,14 +883,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Pro</td>
 <td>Create, duplicate and invoke named commands with absolute or relative dimensions and offsets, including via deeplink.</td>
-<td>Positions are compiled into an enum. Users can change hotkeys but cannot define a new position.</td>
+<td>Layout positions are fixed in code. You can change a layout’s hotkey and alias, the gap and size cycling. Saved layouts move only windows of the apps they recorded, not whichever window is in front. No custom placements, dimensions, offsets or deeplinks.</td>
 </tr>
 <tr>
-<td>★ Restore a workspace</td>
-<td><b class="Missing">Missing</b></td>
+<td>Restore a workspace</td>
+<td><b class="Partial">Partial</b></td>
 <td>Pro</td>
 <td>Capture a current layout or arrange several apps per display, with launch arguments and rules for other windows.</td>
-<td>Only the previously focused window is changed. No capture, app launching as part of a layout, or saved multi-window configuration.</td>
+<td>Saved Window Layouts records open, unminimized windows under a name, then moves and resizes them back across displays. Apps that are not open are listed, not launched. No hotkey per layout, launch arguments, editing of positions or rules for other windows.</td>
 </tr>
 </tbody>
 </table>
@@ -898,7 +899,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="system-and-personal-tools" class="level2 area">
 <h2>System and personal tools</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/system-commands">System commands</a> · <a href="https://www.raycast.com/core-features/system">Mac system actions</a> · <a href="https://manual.raycast.com/search-bar">Search bar</a> · <a href="https://manual.raycast.com/calendar">Calendar</a> · <a href="https://manual.raycast.com/navigation">Navigation</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/Models.swift">Models</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/SystemCommandRunner.swift">SystemCommandRunner</a> · <a href="../Tests/MaceyKitTests/SystemCommandTests.swift">SystemCommandTests</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyCore/Models.swift">Models</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/SystemCommandRunner.swift">SystemCommandRunner</a> · <a href="../Tests/MaceyKitTests/SystemCommandTests.swift">SystemCommandTests</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a></p>
 <table>
 <thead>
 <tr>
@@ -929,7 +930,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Search for a specific System Settings destination or Raycast preference by name.</td>
-<td>The Settings command opens Cut and Run. Shortcut setup links to Keyboard settings, with no searchable pane catalog.</td>
+<td>The Settings command opens Cut and Run Settings. Setup buttons there can open the Keyboard, Accessibility and Login Items panes in System Settings. No searchable catalog of system panes or individual Cut and Run preferences.</td>
 </tr>
 <tr>
 <td>Search and create contacts</td>
@@ -943,7 +944,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Search events, choose calendars, create events, respond to invites, block time, contact attendees and copy availability.</td>
-<td>No Calendar integration. Launching the Calendar app is the only general workaround.</td>
+<td>No Calendar integration, event search, event creation or availability copying. Cut and Run can open the Calendar app like any other app.</td>
 </tr>
 <tr>
 <td>Join meetings</td>
@@ -1027,7 +1028,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="extensions-and-automation" class="level2 area">
 <h2>Extensions and automation</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/extensions">Extensions</a> · <a href="https://www.raycast.com/store">Store</a> · <a href="https://developers.raycast.com/">Extension API</a> · <a href="https://manual.raycast.com/script-commands">Script commands</a> · <a href="https://developers.raycast.com/information/lifecycle/deeplinks">Deeplinks</a> · <a href="https://manual.raycast.com/widgets">Widgets</a> · <a href="https://www.raycast.com/pricing">Plans</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/Models.swift">Models</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/Views/LauncherRootView.swift">LauncherRootView</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../project.yml">project.yml</a> · <a href="../Sources/MaceyKit/ScriptStore.swift">ScriptStore</a> · <a href="../Sources/MaceyKit/ScriptRunner.swift">ScriptRunner</a> · <a href="../Tests/MaceyKitTests/ScriptCommandsTests.swift">ScriptCommandsTests</a> · <a href="../Tests/MaceyKitTests/ScriptRunnerTests.swift">ScriptRunnerTests</a> · <a href="../docs/script-commands.md">Script guide</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/Models.swift">Models</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/Views/LauncherRootView.swift">LauncherRootView</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../project.yml">project.yml</a> · <a href="../Sources/MaceyKit/ScriptStore.swift">ScriptStore</a> · <a href="../Sources/MaceyKit/ScriptRunner.swift">ScriptRunner</a> · <a href="../Tests/MaceyKitTests/ScriptCommandsTests.swift">ScriptCommandsTests</a> · <a href="../Tests/MaceyKitTests/ScriptRunnerTests.swift">ScriptRunnerTests</a> · <a href="../docs/script-commands.md">Script guide</a> · <a href="../Sources/MaceyCore/ScriptMetadata.swift">ScriptMetadata</a> · <a href="../Sources/MaceyKit/ScriptRunCenter.swift">ScriptRunCenter</a> · <a href="../Sources/MaceyKit/ScriptScreenModels.swift">ScriptScreenModels</a> · <a href="../Sources/MaceyKit/Views/LauncherSettingsView.swift">LauncherSettingsView</a> · <a href="../Tests/MaceyCoreTests/ScriptMetadataTests.swift">ScriptMetadataTests</a></p>
 <table>
 <thead>
 <tr>
@@ -1044,7 +1045,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Browse compatible public or private extensions, install and configure them, disable commands, update or uninstall.</td>
-<td>The app discovers local shell scripts. It lacks an extension store, package installation and update management.</td>
+<td>One chosen folder can supply local scripts, and Hide in Settings → Launcher removes built-in commands and apps from search. No extension store, package installation, per-extension configuration or update management.</td>
 </tr>
 <tr>
 <td>Use third-party services</td>
@@ -1058,14 +1059,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Core</td>
 <td>Develop with React, TypeScript and Node, use host UI and APIs, test locally and publish to the Store.</td>
-<td>Users can add local shell commands. Native screens still require Swift changes and a rebuild. No public SDK or publishing channel.</td>
+<td>Scripts with Raycast metadata can use the interpreter named in their first line, including Node. Plain <code>.sh</code> files run with <code>/bin/sh</code>. Native screens still require Swift changes and a rebuild. No public extension API, SDK or publishing channel.</td>
 </tr>
 <tr>
-<td>★ Run script commands</td>
+<td>Run script commands</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Create or index scripts from selected directories, expose metadata, arguments and output modes, bind shortcuts and route fallback text to scripts.</td>
-<td>Select one trusted folder. Search visible top-level <code>.sh</code> files and explicitly run one via <code>/bin/sh</code> with a single literal argument. Combined output and errors are capped at 65,536 bytes. Escape or a 30-second timeout cancels the group. No metadata, individual bindings or fallback routing.</td>
+<td>One chosen folder supports Raycast metadata: icons, up to three arguments, output modes and confirmation. A shortcut opens a script and Return runs it. Scripts with metadata keep running when the panel hides, up to 30 seconds. No script creation, <code>inline</code> refresh or fallback routing.</td>
 </tr>
 <tr>
 <td>Invoke commands from other apps</td>
@@ -1278,7 +1279,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="preferences-and-maintenance" class="level2 area">
 <h2>Preferences and maintenance</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/settings">Settings</a> · <a href="https://manual.raycast.com/quickstart">Quickstart</a> · <a href="https://manual.raycast.com/themes">Themes</a> · <a href="https://manual.raycast.com/wrapped">Wrapped</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/LauncherPanel.swift">LauncherPanel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Sources/MaceyKit/Theme.swift">Theme</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Tests/MaceyKitTests/PanelFrameTests.swift">PanelFrameTests</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/LauncherPanel.swift">LauncherPanel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Sources/MaceyKit/Theme.swift">Theme</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Tests/MaceyKitTests/PanelFrameTests.swift">PanelFrameTests</a> · <a href="../Sources/MaceyKit/LoginItem.swift">LoginItem</a> · <a href="../docs/launcher-settings.md">Launcher guide</a></p>
 <table>
 <thead>
 <tr>
@@ -1291,11 +1292,11 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </thead>
 <tbody>
 <tr>
-<td>★ Start at login and use the menu bar</td>
+<td>Start at login and use the menu bar</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Launch at login and choose whether the menu bar icon is visible.</td>
-<td>The icon offers Show, Settings and Quit. No in-app login item registration or option to hide the icon.</td>
+<td>Settings → General has Launch at login and links to Login Items when macOS needs approval. The menu bar icon offers Show, Settings, Stop Running Scripts and Quit. No option to hide the icon.</td>
 </tr>
 <tr>
 <td>Control the launcher window</td>
@@ -1323,7 +1324,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Search settings, choose region and input source, customize individual extensions, configure connection settings and view release information.</td>
-<td>General, Launcher, Quicklinks, Snippets and Shortcuts cover feature settings, scripts, keys, model choice, launcher preferences, transfers and bindings. No preference search, regional override or connection settings.</td>
+<td>General covers login, launcher backup, paste, window tiling, clipboard, scripts and Ask AI. Launcher, Quicklinks, Snippets and Shortcuts cover launcher preferences, links, snippet transfers and bindings. No preference search, regional override or connection settings.</td>
 </tr>
 <tr>
 <td>Check for updates</td>
@@ -1346,7 +1347,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="backup-sync-and-organizations" class="level2 area">
 <h2>Backup, sync and organizations</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/import-export">Import and export</a> · <a href="https://manual.raycast.com/cloud-sync">Cloud sync</a> · <a href="https://manual.raycast.com/teams/shared-features">Shared features</a> · <a href="https://manual.raycast.com/enterprise">Enterprise</a> · <a href="https://www.raycast.com/pricing">Plans</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppSupport.swift">AppSupport</a> · <a href="../Sources/MaceyKit/ClipboardStore.swift">ClipboardStore</a> · <a href="../Sources/MaceyKit/SnippetStore.swift">SnippetStore</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/APIKeyStore.swift">APIKeyStore</a> · <a href="../Tests/MaceyKitTests/AppSupportTests.swift">AppSupportTests</a> · <a href="../Sources/MaceyCore/SnippetTransfer.swift">SnippetTransfer</a> · <a href="../Sources/MaceyKit/LauncherPreferencesStore.swift">LauncherPreferencesStore</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppSupport.swift">AppSupport</a> · <a href="../Sources/MaceyKit/ClipboardStore.swift">ClipboardStore</a> · <a href="../Sources/MaceyKit/SnippetStore.swift">SnippetStore</a> · <a href="../Sources/MaceyKit/SystemServices.swift">SystemServices</a> · <a href="../Sources/MaceyKit/HotKeySettings.swift">HotKeySettings</a> · <a href="../Sources/MaceyKit/APIKeyStore.swift">APIKeyStore</a> · <a href="../Tests/MaceyKitTests/AppSupportTests.swift">AppSupportTests</a> · <a href="../Sources/MaceyCore/SnippetTransfer.swift">SnippetTransfer</a> · <a href="../Sources/MaceyKit/LauncherPreferencesStore.swift">LauncherPreferencesStore</a> · <a href="../Sources/MaceyKit/ConfigurationBackup.swift">ConfigurationBackup</a> · <a href="../Sources/MaceyKit/Views/BackupSettingsView.swift">BackupSettingsView</a> · <a href="../Tests/MaceyKitTests/ConfigurationBackupTests.swift">ConfigurationBackupTests</a> · <a href="../docs/launcher-settings.md">Launcher guide</a></p>
 <table>
 <thead>
 <tr>
@@ -1359,11 +1360,11 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </thead>
 <tbody>
 <tr>
-<td>★ Back up and restore</td>
+<td>Back up and restore</td>
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Export an encrypted configuration, restore selected categories, recover from automatic backups or export just snippets and links as JSON.</td>
-<td>Snippets have a reviewed JSON import and export. Local launcher settings, shortcuts and Quicklinks lack a combined backup or selective restore. No automatic backups or Raycast configuration import.</td>
+<td>Settings → General → Launcher backup exports aliases, favorites, fallbacks, hidden results, Quicklinks and shortcuts as plain JSON. Restore shows a review, then replaces them all. Snippets transfer separately and saved window layouts are excluded. No encryption, category selection, automatic backups or Raycast import.</td>
 </tr>
 <tr>
 <td>Schedule exports</td>
@@ -1377,7 +1378,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Pro</td>
 <td>Choose categories such as snippets, themes, chats and layouts. Manage devices or delete cloud data. Clipboard history stays local.</td>
-<td>Files and preferences remain on one Mac. No account, sync transport, conflict resolution or device settings.</td>
+<td>Files and preferences stay on one Mac unless you move a launcher or snippet JSON export by hand. No account, sync transport, conflict resolution or device settings.</td>
 </tr>
 <tr>
 <td>Share team resources</td>
