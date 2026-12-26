@@ -79,10 +79,26 @@ public protocol AccessibilityPermission: AnyObject {
     /// Never prompts.
     var isGranted: Bool { get }
     func request()
+    /// Opens System Settings > Privacy & Security > Accessibility.
+    func openSettings()
+}
+
+extension AccessibilityPermission {
+    /// Only for a user action. The request adds Cut and Run to the Accessibility list.
+    public func requestAndOpenSettings() {
+        if !isGranted {
+            request()
+        }
+        openSettings()
+    }
 }
 
 @MainActor
 public final class SystemAccessibilityPermission: AccessibilityPermission {
+    public static let settingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    )!
+
     public init() {}
 
     public var isGranted: Bool {
@@ -91,6 +107,10 @@ public final class SystemAccessibilityPermission: AccessibilityPermission {
 
     public func request() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    public func openSettings() {
+        NSWorkspace.shared.open(Self.settingsURL)
     }
 }
 

@@ -79,6 +79,9 @@ struct SettingsView: View {
                     accessibilityRow(notice)
                 }
             }
+            if let pasteSettings = model.pasteSettings {
+                paste(pasteSettings)
+            }
             if let windowSettings = model.windowSettings {
                 windowManagement(windowSettings)
             }
@@ -137,6 +140,26 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func paste(_ paste: PasteSettings) -> some View {
+        @Bindable var paste = paste
+        return Section("Paste") {
+            Toggle("Copy to Clipboard instead of pasting", isOn: $paste.copyInstead)
+            caption(
+                paste.copyInstead
+                    ? "Return copies the selected clipboard item or snippet, whether or not Accessibility is allowed. "
+                        + "Paste to the app stays in the Cmd K actions."
+                    : "Return pastes the selected clipboard item or snippet into the app you were using."
+            )
+            LabeledContent("Accessibility") {
+                Text(model.accessibilityGranted ? "Allowed" : "Not allowed")
+            }
+            if !model.accessibilityGranted {
+                caption(PasteSettings.accessExplanation)
+            }
+            Button("Open Accessibility Settings") { model.openAccessibilitySettings() }
+        }
     }
 
     private func windowManagement(_ settings: WindowSettings) -> some View {

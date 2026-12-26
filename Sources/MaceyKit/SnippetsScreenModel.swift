@@ -32,12 +32,11 @@ public final class SnippetsScreenModel: ScreenModel {
     @ObservationIgnored private let inserter: SnippetInserter
     @ObservationIgnored let expander: SnippetExpander
     @ObservationIgnored private let permission: any AccessibilityPermission
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let pasteSettings: PasteSettings
     @ObservationIgnored let calendar: Calendar
 
     private var storedQuery: String
     private var selectedID: UUID?
-    private var pasteAsked: Bool
 
     public init(
         query: String,
@@ -46,18 +45,17 @@ public final class SnippetsScreenModel: ScreenModel {
         expander: SnippetExpander,
         frontApps: any FrontAppProviding,
         permission: any AccessibilityPermission,
-        defaults: UserDefaults = .standard,
+        pasteSettings: PasteSettings,
         calendar: Calendar = .current
     ) {
         self.store = store
         self.inserter = inserter
         self.expander = expander
         self.permission = permission
-        self.defaults = defaults
+        self.pasteSettings = pasteSettings
         self.calendar = calendar
         self.target = frontApps.current
         self.storedQuery = query
-        self.pasteAsked = defaults.bool(forKey: ClipboardScreenModel.pasteAskedDefaultsKey)
         selectFirst()
     }
 
@@ -104,15 +102,17 @@ public final class SnippetsScreenModel: ScreenModel {
             title: "Copy to Clipboard",
             effect: .dismissingCommand(SnippetCommand.copy)
         )
-        var actions: [ResultAction] = []
-        if let target, permission.isGranted || !pasteAsked {
-            actions.append(ResultAction(
+        var actions = [copy]
+        if let target {
+            let paste = ResultAction(
                 id: SnippetCommand.paste,
                 title: "Paste to \(target.name)",
-                effect: .dismissingCommand(SnippetCommand.paste)
-            ))
+                effect: permission.isGranted
+                    ? .dismissingCommand(SnippetCommand.paste)
+                    : .pushScreen(.pasteAccess, query: "")
+            )
+            actions.insert(paste, at: pasteSettings.copyInstead ? 1 : 0)
         }
-        actions.append(copy)
         actions.append(editAction(item))
         actions.append(newAction)
         actions.append(command(SnippetCommand.delete, "Delete Snippet"))
@@ -141,8 +141,10 @@ public final class SnippetsScreenModel: ScreenModel {
     }
 
     public var notice: String? {
-        guard expander.isEnabled, !permission.isGranted else { return nil }
-        return "Keyword expansion needs Accessibility. Allow Cut and Run in System Settings > Privacy & Security."
+        if expander.isEnabled, !permission.isGranted {
+            return "Keyword expansion needs Accessibility. Allow Cut and Run in System Settings > Privacy & Security."
+        }
+        return pasteSettings.copyInstead && target != nil ? PasteSettings.copyNotice : nil
     }
 
     /// Where the selected snippet's keyword expands.
@@ -175,19 +177,10 @@ public final class SnippetsScreenModel: ScreenModel {
     public func perform(command: String) {
         switch command {
         case SnippetCommand.paste:
-            guard let item = selectedItem else { return }
-            if let target, permission.isGranted {
-                inserter.insert(item, into: target, deleting: 0)
-                return
-            }
-            inserter.copy(item)
-            guard target != nil else { return }
-            defaults.set(true, forKey: ClipboardScreenModel.pasteAskedDefaultsKey)
-            pasteAsked = true
-            permission.request()
+            guard let target, permission.isGranted, let item = selectedItem else { return }
+            inserter.insert(item, into: target, deleting: 0)
         case SnippetCommand.copy:
-            guard let item = selectedItem else { return }
-            inserter.copy(item)
+            copySelection()
         case SnippetCommand.delete:
             delete()
         case SnippetCommand.expansionOn:
@@ -198,7 +191,7 @@ public final class SnippetsScreenModel: ScreenModel {
         case SnippetCommand.expansionOff:
             expander.isEnabled = false
         case SnippetCommand.allowPaste:
-            permission.request()
+            permission.requestAndOpenSettings()
         default:
             break
         }
@@ -254,5 +247,12 @@ public final class SnippetsScreenModel: ScreenModel {
 
     private func command(_ id: String, _ title: String) -> ResultAction {
         ResultAction(id: id, title: title, effect: .screenCommand(id))
+    }
+}
+
+extension SnippetsScreenModel: PasteSource {
+    public func copySelection() {
+        guard let item = selectedItem else { return }
+        inserter.copy(item)
     }
 }

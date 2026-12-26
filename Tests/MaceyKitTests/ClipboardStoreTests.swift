@@ -38,6 +38,7 @@ final class FakeFrontApps: FrontAppProviding {
 final class FakePermission: AccessibilityPermission {
     var isGranted: Bool
     private(set) var requests = 0
+    private(set) var settingsOpens = 0
 
     init(granted: Bool) {
         isGranted = granted
@@ -45,6 +46,10 @@ final class FakePermission: AccessibilityPermission {
 
     func request() {
         requests += 1
+    }
+
+    func openSettings() {
+        settingsOpens += 1
     }
 }
 

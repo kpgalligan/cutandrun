@@ -41,6 +41,7 @@ public final class SettingsModel {
     let usage: UsageStore?
     let scripts: ScriptStore?
     let windowSettings: WindowSettings?
+    let pasteSettings: PasteSettings?
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
@@ -82,11 +83,13 @@ public final class SettingsModel {
         loginItem: (any LoginItemControlling)? = nil,
         usage: UsageStore? = nil,
         windowSettings: WindowSettings? = nil,
+        pasteSettings: PasteSettings? = nil,
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.loginItem = loginItem
         self.usage = usage
         self.windowSettings = windowSettings
+        self.pasteSettings = pasteSettings
         self.preferences = preferences
         self.scripts = scripts
         self.hotKeys = hotKeys
@@ -333,6 +336,11 @@ public final class SettingsModel {
     public var layoutAccessibilityNotice: String? {
         guard hasLayoutHotKey, !accessibilityGranted else { return nil }
         return "Layout hotkeys need Accessibility. " + Self.allowAccessibility
+    }
+
+    /// Opens the Accessibility pane, asking for access first when it is missing.
+    public func openAccessibilitySettings() {
+        permission.requestAndOpenSettings()
     }
 
     public func requestAccessibility() {

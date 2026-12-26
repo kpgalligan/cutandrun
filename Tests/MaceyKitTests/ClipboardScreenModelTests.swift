@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MaceyCore
 @testable import MaceyKit
@@ -23,6 +24,7 @@ struct ClipboardScreenModelTests {
     let frontApps: FakeFrontApps
     let permission = FakePermission(granted: true)
     let paster = FakePaster()
+    let pasteSettings: PasteSettings
     let performer = StubPerformer()
     let usage: UsageStore
     let model: LauncherModel
@@ -32,6 +34,7 @@ struct ClipboardScreenModelTests {
         fixture = try Fixture(apps: [])
         store = ClipboardStore(directory: clip.directory, defaults: clip.defaults)
         frontApps = FakeFrontApps(safari)
+        pasteSettings = PasteSettings(defaults: clip.defaults)
         usage = UsageStore(fileURL: fixture.usageURL)
         let root = RootScreenModel(
             indexer: AppIndexer(roots: [fixture.appsRoot]),
@@ -44,13 +47,20 @@ struct ClipboardScreenModelTests {
         let frontApps = self.frontApps
         let permission = self.permission
         let paster = self.paster
-        let defaults = clip.defaults
+        let pasteSettings = self.pasteSettings
         let now = self.now
         let snippets = self.snippets
         weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
             if screen == .snippetEditor {
                 return SnippetEditorModel.make(query: query, clipboardStore: store, store: snippets, now: { now }) { _ in
+                    launcher?.pop()
+                }
+            }
+            if screen == .pasteAccess {
+                return PasteAccessScreenModel.make(
+                    source: launcher?.top, permission: permission, settings: pasteSettings
+                ) {
                     launcher?.pop()
                 }
             }
@@ -62,7 +72,7 @@ struct ClipboardScreenModelTests {
                 frontApps: frontApps,
                 permission: permission,
                 paster: paster,
-                defaults: defaults,
+                pasteSettings: pasteSettings,
                 calendar: Self.calendar,
                 now: { now }
             )
@@ -77,6 +87,12 @@ struct ClipboardScreenModelTests {
     private func open() throws -> ClipboardScreenModel {
         model.push(.clipboardHistory, query: "")
         return try #require(model.top as? ClipboardScreenModel)
+    }
+
+    /// Performs the blocked paste and returns the prompt it opens.
+    private func openPrompt() throws -> PasteAccessScreenModel {
+        model.performPrimary()
+        return try #require(model.top as? PasteAccessScreenModel)
     }
 
     /// Turns history on and records `texts` oldest first, one minute apart.
@@ -156,7 +172,6 @@ struct ClipboardScreenModelTests {
     }
 
     @Test func missingImageFilePastesNothing() throws {
-        permission.isGranted = false
         store.isEnabled = true
         let png = ClipFixture.png()
         store.record(.image(png: png, width: 3, height: 2), source: safari, at: now)
@@ -170,29 +185,143 @@ struct ClipboardScreenModelTests {
         #expect(clipboard.writes.isEmpty)
         #expect(paster.pasted.isEmpty)
         #expect(permission.requests == 0)
-        #expect(!clip.defaults.bool(forKey: ClipboardScreenModel.pasteAskedDefaultsKey))
         #expect(dismissals == 1)
     }
 
-    @Test func firstPasteWithoutPermissionAsks() throws {
+    @Test func blockedPasteOpensThePrompt() throws {
         permission.isGranted = false
         record(["hello"])
         let screen = try open()
-        #expect(screen.selectedResult?.actions.first?.title == "Paste to Safari")
+        let paste = try #require(screen.selectedResult?.actions.first)
+        #expect(paste.title == "Paste to Safari")
+        #expect(paste.effect == .pushScreen(.pasteAccess, query: ""))
         #expect(actionIDs(screen).last == "allow-paste")
+
+        let prompt = try openPrompt()
+
+        #expect(prompt.headline == "Cut and Run cannot paste into Safari")
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+        #expect(permission.requests == 0 && permission.settingsOpens == 0)
+        #expect(dismissals == 0)
+        #expect(!pasteSettings.copyInstead)
+    }
+
+    @Test func promptOpensAccessibilitySettings() throws {
+        permission.isGranted = false
+        record(["hello"])
+        _ = try open()
+        _ = try openPrompt()
 
         model.performPrimary()
 
+        #expect(permission.requests == 1 && permission.settingsOpens == 1)
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+        #expect(dismissals == 1)
+        #expect(!pasteSettings.copyInstead)
+    }
+
+    @Test func promptSwitchesToCopying() throws {
+        permission.isGranted = false
+        record(["hello"])
+        _ = try open()
+        _ = try openPrompt()
+
+        model.moveSelection(by: 1)
+        model.performPrimary()
+
         #expect(clipboard.writes == [.text("hello")])
-        #expect(permission.requests == 1)
+        #expect(pasteSettings.copyInstead)
         #expect(paster.pasted.isEmpty)
+        #expect(permission.requests == 0 && permission.settingsOpens == 0)
         #expect(dismissals == 1)
 
+        model.prepareForShow()
         let next = try open()
-        let result = try #require(next.selectedResult)
-        #expect(result.actions.first?.title == "Copy to Clipboard")
-        #expect(result.actions.first?.id == "copy")
-        #expect(result.actions.last?.id == "allow-paste")
+        #expect(Array(actionIDs(next).prefix(2)) == ["copy", "paste"])
+        #expect(next.accessNotice == PasteSettings.copyNotice)
+    }
+
+    @Test func promptCancelAndEscapeReturnToTheList() throws {
+        permission.isGranted = false
+        record(["hello"])
+        let screen = try open()
+        model.query = "hel"
+
+        _ = try openPrompt()
+        model.moveSelection(by: 2)
+        model.performPrimary()
+        #expect(model.top === screen)
+
+        _ = try openPrompt()
+        model.escape()
+        #expect(model.top === screen)
+
+        #expect(model.query == "hel")
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+        #expect(permission.requests == 0 && permission.settingsOpens == 0)
+        #expect(dismissals == 0)
+        #expect(!pasteSettings.copyInstead)
+    }
+
+    @Test func copyInsteadHoldsWhenAccessIsGranted() throws {
+        pasteSettings.copyInstead = true
+        record(["hello"])
+        let screen = try open()
+        #expect(Array(actionIDs(screen).prefix(2)) == ["copy", "paste"])
+        #expect(screen.accessNotice == PasteSettings.copyNotice)
+
+        model.performPrimary()
+        #expect(clipboard.writes == [.text("hello")])
+        #expect(paster.pasted.isEmpty)
+
+        let result = try #require(screen.selectedResult)
+        let paste = try #require(result.actions.first { $0.id == "paste" })
+        model.perform(paste, on: result)
+        #expect(paster.pasted == [safari])
+        #expect(pasteSettings.copyInstead)
+        #expect(dismissals == 2)
+    }
+
+    @Test func pasteCommandWithoutAccessDoesNothing() throws {
+        permission.isGranted = false
+        record(["hello"])
+        let screen = try open()
+
+        screen.perform(command: "paste")
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+        #expect(permission.requests == 0)
+
+        screen.perform(command: "allow-paste")
+        #expect(permission.requests == 1 && permission.settingsOpens == 1)
+    }
+
+    @Test func heldReturnStopsAtThePrompt() throws {
+        permission.isGranted = false
+        record(["hello"])
+        _ = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        func event(_ repeated: Bool) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36
+            ))
+        }
+        let fresh = try event(false)
+        let repeated = try event(true)
+
+        #expect(coordinator.handleNewline(event: fresh))
+        let prompt = try #require(model.top as? PasteAccessScreenModel)
+        for _ in 0..<3 {
+            #expect(coordinator.handleNewline(event: repeated))
+        }
+        #expect(model.top === prompt)
+        #expect(permission.requests == 0 && permission.settingsOpens == 0)
+        #expect(clipboard.writes.isEmpty)
+        #expect(dismissals == 0)
+
+        #expect(coordinator.handleNewline(event: fresh))
+        #expect(permission.requests == 1 && permission.settingsOpens == 1)
+        #expect(dismissals == 1)
     }
 
     @Test func noTargetCopies() throws {

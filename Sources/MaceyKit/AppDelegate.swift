@@ -31,6 +31,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontApps = FrontAppTracker()
         let permission = SystemAccessibilityPermission()
         let windowSettings = WindowSettings()
+        let pasteSettings = PasteSettings()
         let windowAccess = SystemWindowAccess()
         let windowManager = WindowManager(
             access: windowAccess,
@@ -104,6 +105,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             loginItem: SystemLoginItem(),
             usage: usage,
             windowSettings: windowSettings,
+            pasteSettings: pasteSettings,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -151,7 +153,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     clipboard: clipboard,
                     frontApps: frontApps,
                     permission: permission,
-                    paster: paster
+                    paster: paster,
+                    pasteSettings: pasteSettings
                 )
             case .snippets:
                 return SnippetsScreenModel(
@@ -160,7 +163,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     inserter: inserter,
                     expander: expander,
                     frontApps: frontApps,
-                    permission: permission
+                    permission: permission,
+                    pasteSettings: pasteSettings
                 )
             case .snippetEditor:
                 return SnippetEditorModel.make(
@@ -196,6 +200,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             case .directoryBrowser:
                 return DirectoryBrowserScreenModel(path: query, listing: directories)
+            case .pasteAccess:
+                // The list screen being pasted from is still on top here.
+                return PasteAccessScreenModel.make(
+                    source: weakModel?.top, permission: permission, settings: pasteSettings
+                ) {
+                    weakModel?.pop()
+                }
             default:
                 return nil
             }

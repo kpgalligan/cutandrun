@@ -21,7 +21,6 @@ public enum ClipboardCommand {
 @MainActor
 @Observable
 public final class ClipboardScreenModel: ScreenModel {
-    public static let pasteAskedDefaultsKey = "paste.accessAsked"
     static let resultID = "macey.clipboard-history"
     static let tintHex = "#a8482a"
 
@@ -34,14 +33,13 @@ public final class ClipboardScreenModel: ScreenModel {
     @ObservationIgnored private let clipboard: any ClipboardAccess
     @ObservationIgnored private let permission: any AccessibilityPermission
     @ObservationIgnored private let paster: any Pasting
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let pasteSettings: PasteSettings
     @ObservationIgnored let calendar: Calendar
     @ObservationIgnored let now: @MainActor () -> Date
 
     private var storedQuery: String
     public private(set) var filter: ClipFilter = .all
     private var selectedID: UUID?
-    private var pasteAsked: Bool
 
     public init(
         query: String,
@@ -50,7 +48,7 @@ public final class ClipboardScreenModel: ScreenModel {
         frontApps: any FrontAppProviding,
         permission: any AccessibilityPermission,
         paster: any Pasting,
-        defaults: UserDefaults = .standard,
+        pasteSettings: PasteSettings,
         calendar: Calendar = .current,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
@@ -58,12 +56,11 @@ public final class ClipboardScreenModel: ScreenModel {
         self.clipboard = clipboard
         self.permission = permission
         self.paster = paster
-        self.defaults = defaults
+        self.pasteSettings = pasteSettings
         self.calendar = calendar
         self.now = now
         self.target = frontApps.current
         self.storedQuery = query
-        self.pasteAsked = defaults.bool(forKey: Self.pasteAskedDefaultsKey)
         selectFirst()
     }
 
@@ -87,7 +84,7 @@ public final class ClipboardScreenModel: ScreenModel {
         case .asks:
             return "macOS may ask before Cut and Run reads a copy. Choose Allow in System Settings > Privacy & Security to stop the alerts."
         case .allowed:
-            return nil
+            return pasteSettings.copyInstead && target != nil ? PasteSettings.copyNotice : nil
         }
     }
 
@@ -125,15 +122,17 @@ public final class ClipboardScreenModel: ScreenModel {
             title: "Copy to Clipboard",
             effect: .dismissingCommand(ClipboardCommand.copy)
         )
-        var actions: [ResultAction] = []
-        if let target, permission.isGranted || !pasteAsked {
-            actions.append(ResultAction(
+        var actions = [copy]
+        if let target {
+            let paste = ResultAction(
                 id: ClipboardCommand.paste,
                 title: "Paste to \(target.name)",
-                effect: .dismissingCommand(ClipboardCommand.paste)
-            ))
+                effect: permission.isGranted
+                    ? .dismissingCommand(ClipboardCommand.paste)
+                    : .pushScreen(.pasteAccess, query: "")
+            )
+            actions.insert(paste, at: pasteSettings.copyInstead ? 1 : 0)
         }
-        actions.append(copy)
         actions.append(
             item.pinned
                 ? command(ClipboardCommand.unpin, "Unpin")
@@ -184,19 +183,12 @@ public final class ClipboardScreenModel: ScreenModel {
     public func perform(command: String) {
         switch command {
         case ClipboardCommand.paste:
-            guard let item = selectedItem, let payload = store.payload(for: item) else { return }
+            guard let target, permission.isGranted,
+                  let item = selectedItem, let payload = store.payload(for: item) else { return }
             clipboard.write(payload)
-            guard let target else { return }
-            if permission.isGranted {
-                paster.paste(into: target)
-            } else {
-                defaults.set(true, forKey: Self.pasteAskedDefaultsKey)
-                pasteAsked = true
-                permission.request()
-            }
+            paster.paste(into: target)
         case ClipboardCommand.copy:
-            guard let item = selectedItem, let payload = store.payload(for: item) else { return }
-            clipboard.write(payload)
+            copySelection()
         case ClipboardCommand.pin:
             guard let item = selectedItem else { return }
             store.setPinned(true, id: item.id)
@@ -212,7 +204,7 @@ public final class ClipboardScreenModel: ScreenModel {
         case ClipboardCommand.turnOff:
             store.isEnabled = false
         case ClipboardCommand.allowPaste:
-            permission.request()
+            permission.requestAndOpenSettings()
         case ScreenCommand.tab:
             let all = ClipFilter.allCases
             let index = all.firstIndex(of: filter) ?? 0
@@ -269,5 +261,12 @@ public final class ClipboardScreenModel: ScreenModel {
             icon: .symbol(name: "clipboard", tintHex: Self.tintHex),
             actions: actions
         )
+    }
+}
+
+extension ClipboardScreenModel: PasteSource {
+    public func copySelection() {
+        guard let item = selectedItem, let payload = store.payload(for: item) else { return }
+        clipboard.write(payload)
     }
 }

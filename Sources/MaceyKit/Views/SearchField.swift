@@ -147,14 +147,16 @@ struct SearchTextField: NSViewRepresentable {
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
             model.inputText = field.stringValue
-            // A script with metadata takes no text here: its arguments have their own fields.
-            if model.topScreenID == .scriptInput, field.stringValue != model.inputText {
+            // A script with metadata takes no text here: its arguments have their own fields. The paste
+            // prompt takes none either.
+            if model.topScreenID == .scriptInput || model.topScreenID == .pasteAccess, field.stringValue != model.inputText {
                 field.stringValue = model.inputText
             }
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
-            if model.topScreenID == .scriptInput, let event, event.type == .keyDown, event.isARepeat {
+            if model.topScreenID == .scriptInput || model.topScreenID == .pasteAccess,
+               let event, event.type == .keyDown, event.isARepeat {
                 return true
             }
             model.performPrimary()

@@ -478,6 +478,7 @@ struct SettingsModelTests {
             preferences: LauncherPreferencesStore(fileURL: directory.appendingPathComponent("support/launcher.json")),
             loginItem: login,
             usage: UsageStore(fileURL: directory.appendingPathComponent("usage.json")),
+            pasteSettings: PasteSettings(defaults: defaults),
             openKeyboardSettings: { keyboardSettingsOpens.count += 1 }
         )
         hotKeys.refresh()
@@ -511,6 +512,17 @@ struct SettingsModelTests {
         #expect(model.selectedModelID == "claude-haiku-5-5")
         #expect(systemShortcuts.reads == 1)
         #expect(permission.requests == 0)
+    }
+
+    @Test func openAccessibilitySettingsRequestsOnlyWhenMissing() {
+        model.openAccessibilitySettings()
+        #expect(permission.requests == 0)
+        #expect(permission.settingsOpens == 1)
+
+        permission.isGranted = false
+        model.openAccessibilitySettings()
+        #expect(permission.requests == 1)
+        #expect(permission.settingsOpens == 2)
     }
 
     // MARK: Hotkeys

@@ -102,6 +102,8 @@ struct LauncherRootView: View {
             SavedLayoutsView(model: model, screen: savedLayouts)
         } else if let browser = model.top as? DirectoryBrowserScreenModel {
             DirectoryBrowserView(model: model, screen: browser)
+        } else if let pasteAccess = model.top as? PasteAccessScreenModel {
+            PasteAccessView(model: model, screen: pasteAccess)
         }
     }
 
