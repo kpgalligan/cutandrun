@@ -20,7 +20,7 @@ xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Debug -
 open "build/Build/Products/Debug/Cut and Run.app"
 ```
 
-Change app target settings and Info.plist keys in `project.yml`, never in the generated project. No linter or formatter is configured.
+Change app target settings and Info.plist keys in `project.yml`, never in the generated project. Signing is in `Config/Signing.xcconfig`: ad-hoc unless the gitignored `Config/Signing.xcconfig.local` names a certificate. An ad-hoc rebuild loses its Accessibility grant. No linter or formatter is configured.
 
 ## Architecture
 

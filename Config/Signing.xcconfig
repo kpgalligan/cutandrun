@@ -1,0 +1,10 @@
+// Ad-hoc by default, so the app builds without a certificate. macOS ties an Accessibility grant for
+// an ad-hoc build to that exact build, so every rebuild loses it. To keep it, create
+// Config/Signing.xcconfig.local (gitignored) with:
+//
+//   CODE_SIGN_IDENTITY = Apple Development
+//   DEVELOPMENT_TEAM = <your team ID>
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+
+#include? "Signing.xcconfig.local"

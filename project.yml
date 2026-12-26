@@ -16,6 +16,9 @@ targets:
     dependencies:
       - package: MaceyPackage
         product: MaceyKit
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kgalligan.CutAndRun
@@ -29,8 +32,6 @@ targets:
         INFOPLIST_KEY_NSDocumentsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         INFOPLIST_KEY_NSDownloadsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         ENABLE_APP_SANDBOX: NO
-        CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "-"
         SWIFT_VERSION: "6.0"
 schemes:
   CutAndRun:
