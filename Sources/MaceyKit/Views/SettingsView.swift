@@ -203,6 +203,26 @@ struct SettingsView: View {
                         hotKeyRow(action)
                     }
                 }
+                if !model.hotKeys.scriptActions.isEmpty || !model.hotKeys.absentScriptActions.isEmpty {
+                    Section {
+                        ForEach(model.hotKeys.scriptActions) { action in
+                            hotKeyRow(action)
+                        }
+                        ForEach(model.hotKeys.absentScriptActions) { action in
+                            AbsentScriptHotKeyRow(
+                                title: action.title,
+                                path: action.scriptURL?.path ?? "",
+                                keyLabel: model.hotKeys.hotKey(for: action)?.label,
+                                onRemove: { model.clearHotKey(action) }
+                            )
+                            .id(action.id)
+                        }
+                    } header: {
+                        Text("Script Commands")
+                    } footer: {
+                        caption("A shortcut opens the script. Press Return there to run it.")
+                    }
+                }
                 Section("Applications") {
                     ForEach(model.hotKeys.appActions) { action in
                         hotKeyRow(action)
@@ -224,7 +244,7 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(action.title).lineLimit(1)
-                    if let url = action.appURL {
+                    if let url = action.appURL ?? action.scriptURL {
                         Text(url.path).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -322,6 +342,36 @@ struct SettingsView: View {
         model.saveAPIKey(newKey)
         if model.hasAPIKey {
             newKey = ""
+        }
+    }
+}
+
+/// A script that has a hotkey but is not in the chosen folder: the hotkey can only be removed.
+struct AbsentScriptHotKeyRow: View {
+    let title: String
+    let path: String
+    let keyLabel: String?
+    let onRemove: @MainActor () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 12)
+                if let keyLabel {
+                    Text(keyLabel).fixedSize()
+                }
+                Button("Remove") { onRemove() }
+                    .fixedSize()
+            }
+            Text(path)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("Not in the script folder")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

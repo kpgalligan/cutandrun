@@ -355,6 +355,14 @@ struct LauncherModelTests {
         #expect(model.topScreenID == nil)
     }
 
+    @Test func prepareForShowPassesTheQuery() {
+        model.prepareForShow(opening: .fileSearch, query: "report")
+        #expect(model.topScreenID == .fileSearch && model.query == "report")
+        #expect(!model.isShowing(script: "report"))
+        model.prepareForShow(query: "ignored")
+        #expect(model.stack.count == 1 && model.query.isEmpty)
+    }
+
     @Test func prepareForShowClearsTheTopScreenID() {
         model.prepareForShow(opening: .fileSearch)
         model.prepareForShow(opening: .fileSearch)

@@ -9,7 +9,15 @@ final class LauncherTextField: NSTextField {
     var onAlternate: (() -> Void)?
     /// Gets a single letter pressed with exactly Command; returns whether it was handled.
     var onShortcut: ((String) -> Bool)?
+    /// Called after the field takes keyboard focus.
+    var onFocus: (() -> Void)?
     var wantsFocus = true
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onFocus?()
+        return true
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -76,6 +84,9 @@ struct SearchTextField: NSViewRepresentable {
         field.onShortcut = { [weak coordinator = context.coordinator] key in
             coordinator?.model.performShortcut(key) ?? false
         }
+        field.onFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.fieldDidTakeFocus()
+        }
         field.wantsFocus = wantsFocus
         context.coordinator.wantsFocus = wantsFocus
         context.coordinator.screenDepth = screenDepth
@@ -126,9 +137,20 @@ struct SearchTextField: NSViewRepresentable {
             model.actionsVisible.toggle()
         }
 
+        /// Gives focus back to a script's text argument, as after a click in the search bar.
+        func fieldDidTakeFocus() {
+            guard !model.actionsVisible, let script = model.top as? ScriptInputScreenModel,
+                  !script.searchFieldHasFocus else { return }
+            script.requestArgumentFocus()
+        }
+
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
             model.inputText = field.stringValue
+            // A script with metadata takes no text here: its arguments have their own fields.
+            if model.topScreenID == .scriptInput, field.stringValue != model.inputText {
+                field.stringValue = model.inputText
+            }
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
@@ -151,7 +173,8 @@ struct SearchTextField: NSViewRepresentable {
                 model.escape()
             case #selector(NSResponder.insertTab(_:)):
                 model.handleTab()
-            case #selector(NSResponder.insertBacktab(_:)) where model.topScreenID == .directoryBrowser:
+            case #selector(NSResponder.insertBacktab(_:))
+                where model.topScreenID == .directoryBrowser || model.topScreenID == .scriptInput:
                 model.handleBackTab()
             default:
                 return false
@@ -238,6 +261,9 @@ struct SearchBar: View {
         }
         if let editor = model.top as? SnippetEditorModel {
             return editor.focus == .name
+        }
+        if let script = model.top as? ScriptInputScreenModel {
+            return script.searchFieldHasFocus
         }
         return true
     }

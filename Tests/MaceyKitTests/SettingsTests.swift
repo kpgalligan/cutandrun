@@ -1151,3 +1151,122 @@ extension SettingsModelTests {
         #expect(model.recording == nil && !hotKeys.isSuspended)
     }
 }
+
+private let greet = HotKeyAction.script(
+    url: URL(fileURLWithPath: "/Scripts/greet.sh", isDirectory: false), title: "Greet Someone"
+)
+
+extension HotKeySettingsTests {
+    @Test func scriptKeyRegistersFiresAndPersists() throws {
+        settings.updateScripts([greet, HotKeyAction.app(alphaApp)])
+        #expect(settings.scriptActions == [greet])
+        #expect(settings.assign(commandShiftV, to: greet) == .assigned)
+        #expect(defaults.dictionary(forKey: "hotkeys.script:/Scripts/greet.sh") != nil)
+        #expect(registrar.liveCount == 3 && settings.absentScriptActions.isEmpty)
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        let handler = try #require(registrar.handlers[binding(commandShiftV)])
+        handler()
+        #expect(fired == [greet] && fired.first?.scriptURL?.path == "/Scripts/greet.sh")
+        let count = registrar.bindings.count
+        settings.updateScripts([greet])
+        #expect(registrar.bindings.count == count && registrar.liveCount == 3)
+    }
+
+    @Test func scriptKeyConflicts() {
+        settings.refresh()
+        settings.updateScripts([greet])
+        #expect(settings.assign(launcherDefault, to: greet, replacing: true) == .conflict(.launcher))
+        #expect(settings.assign(clipboardDefault, to: greet) == .conflict(.clipboardHistory))
+        #expect(settings.hotKey(for: greet) == nil)
+        #expect(settings.assign(clipboardDefault, to: greet, replacing: true) == .assigned)
+        #expect(settings.hotKey(for: greet) == clipboardDefault && settings.hotKey(for: .clipboardHistory) == nil)
+        #expect(settings.assign(clipboardDefault, to: askAI) == .conflict(greet))
+        #expect(registrar.liveCount == 2)
+    }
+
+    @Test func absentScriptKeepsItsKeyUntilRemoved() throws {
+        settings.updateScripts([greet])
+        settings.assign(commandShiftV, to: greet)
+        let handler = try #require(registrar.handlers[binding(commandShiftV)])
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        settings.updateScripts([])
+        handler()
+        #expect(fired.isEmpty && registrar.liveCount == 2)
+        #expect(settings.action(id: greet.id) == nil)
+        #expect(settings.absentScriptActions == [greet])
+        #expect(settings.action(holding: commandShiftV) == greet)
+        #expect(settings.assign(maximizeKey, to: greet) == .refused)
+        #expect(settings.assign(commandShiftV, to: askAI) == .conflict(greet))
+        #expect(settings.assign(nil, to: greet) == .assigned)
+        #expect(defaults.object(forKey: greet.defaultsKey) == nil)
+        #expect(settings.absentScriptActions.isEmpty && settings.action(holding: commandShiftV) == nil)
+        #expect(settings.assign(nil, to: greet) == .refused)
+    }
+
+    @Test func restartReservesAScriptKeyBeforeTheFirstScan() throws {
+        settings.updateScripts([greet])
+        settings.assign(commandShiftV, to: greet)
+        let second = FakeRegistrar()
+        let restarted = Self.make(second, defaults)
+        restarted.refresh()
+        #expect(second.liveCount == 2)
+        #expect(restarted.absentScriptActions.map(\.title) == ["greet"])
+        #expect(restarted.action(holding: commandShiftV) == greet)
+        restarted.updateScripts([greet])
+        #expect(second.liveCount == 3 && restarted.absentScriptActions.isEmpty)
+        #expect(restarted.action(holding: commandShiftV)?.title == "Greet Someone")
+        var fired: [HotKeyAction] = []
+        restarted.onFire = { fired.append($0) }
+        let handler = try #require(second.handlers[binding(commandShiftV)])
+        handler()
+        #expect(fired.map(\.title) == ["Greet Someone"])
+        restarted.updateScripts([])
+        #expect(restarted.absentScriptActions.map(\.title) == ["Greet Someone"])
+    }
+
+    @Test func scriptTitleFollowsTheLatestScan() throws {
+        settings.updateScripts([greet])
+        settings.assign(commandShiftV, to: greet)
+        let before = try #require(defaults.dictionary(forKey: greet.defaultsKey))
+        settings.updateScripts([.script(url: try #require(greet.scriptURL), title: "Say Hi")])
+        #expect(settings.hotKey(for: greet) == commandShiftV)
+        let after = try #require(defaults.dictionary(forKey: greet.defaultsKey))
+        #expect(NSDictionary(dictionary: after).isEqual(to: before))
+        settings.updateScripts([])
+        #expect(settings.absentScriptActions.map(\.title) == ["Say Hi"])
+    }
+}
+
+extension SettingsModelTests {
+    @Test func scriptRecordingAndAbsentRemoval() {
+        hotKeys.updateScripts([greet])
+        model.configure(greet)
+        #expect(model.tab == .shortcuts && model.recording == greet && hotKeys.isSuspended)
+        hotKeys.updateScripts([])
+        #expect(model.recording == nil && !hotKeys.isSuspended)
+        hotKeys.updateScripts([greet])
+        model.beginRecording(greet)
+        model.finishRecording(commandShiftV)
+        #expect(hotKeys.hotKey(for: greet) == commandShiftV)
+        hotKeys.updateScripts([])
+        #expect(hotKeys.absentScriptActions == [greet])
+        model.clearHotKey(greet)
+        #expect(hotKeys.absentScriptActions.isEmpty && model.hotKeyNotice(for: greet) == nil)
+        #expect(defaults.object(forKey: greet.defaultsKey) == nil)
+    }
+
+    @Test func absentScriptRowFits() {
+        func row(pathLength: Int) -> AbsentScriptHotKeyRow {
+            AbsentScriptHotKeyRow(
+                title: "Greet Someone", path: "/" + String(repeating: "p", count: pathLength - 1),
+                keyLabel: "Ctrl Opt Shift Cmd Space", onRemove: {}
+            )
+        }
+        #expect(NSHostingView(rootView: row(pathLength: 60).fixedSize()).fittingSize.width <= 440)
+        let short = NSHostingView(rootView: row(pathLength: 60).frame(width: 440)).fittingSize
+        let long = NSHostingView(rootView: row(pathLength: 300).frame(width: 440)).fittingSize
+        #expect(short.height > 0 && short.height == long.height)
+    }
+}

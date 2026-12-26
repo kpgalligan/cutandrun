@@ -64,7 +64,7 @@ public final class LauncherModel {
     public private(set) var stack: [any ScreenModel]
     public private(set) var actionSelection = 0
     @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
-    /// Called at the start of every `prepareForShow(opening:)`.
+    /// Called at the start of every `prepareForShow(opening:query:)`.
     @ObservationIgnored public var onShow: (@MainActor () -> Void)?
 
     @ObservationIgnored private let canQuit: @MainActor (URL) -> Bool
@@ -256,6 +256,7 @@ public final class LauncherModel {
         } else if actionsVisible {
             actionsVisible = false
         } else if stack.count > 1 {
+            (top as? ScriptInputScreenModel)?.stopRun()
             pop()
         } else if !top.query.isEmpty {
             top.query = ""
@@ -304,8 +305,13 @@ public final class LauncherModel {
         popToRoot()
     }
 
-    /// Resets to an empty root, then pushes `screen` when given.
-    public func prepareForShow(opening screen: ScreenID? = nil) {
+    /// Whether the top screen is the script with this result id.
+    func isShowing(script id: String) -> Bool {
+        (top as? ScriptInputScreenModel)?.scriptID == id
+    }
+
+    /// Resets to an empty root, then pushes `screen` with `query` when given.
+    public func prepareForShow(opening screen: ScreenID? = nil, query: String = "") {
         preview = nil
         onShow?()
         popToRoot()
@@ -314,7 +320,7 @@ public final class LauncherModel {
         let root = self.root
         Task { await root.refreshApps() }
         if let screen {
-            push(screen, query: "")
+            push(screen, query: query)
         }
     }
 

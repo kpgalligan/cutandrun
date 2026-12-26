@@ -171,4 +171,50 @@ struct ConfigurationBackupTests {
         registrar.handlers[WindowHotKeyBinding(second)]?()
         #expect(fired == [.clipboardHistory, .launcher])
     }
+
+    @Test func scriptBindingsRoundTrip() throws {
+        let live = HotKeyAction.script(url: URL(fileURLWithPath: "/Scripts/live.sh", isDirectory: false), title: "Live One")
+        let absent = HotKeyAction.script(url: URL(fileURLWithPath: "/Old/gone.sh", isDirectory: false), title: "Gone")
+        let liveKey = HotKey(keyCode: 3, modifiers: [.option], keyLabel: "T")
+        let absentKey = HotKey(keyCode: 36, modifiers: [.option], keyLabel: "Return")
+        keys.updateScripts([live, absent])
+        #expect(keys.assign(liveKey, to: live) == .assigned && keys.assign(absentKey, to: absent) == .assigned)
+        keys.updateScripts([live])
+        let backup = try ConfigurationBackup.snapshot(store: store, keys: keys)
+        #expect(backup.version == 1 && backup.hotKeys.map(\.id) == [absent.id, live.id])
+        try ConfigurationBackup().restore(store: store, keys: keys)
+        #expect(keys.hotKey(for: live) == nil && keys.absentScriptActions.isEmpty)
+        #expect(defaults.object(forKey: live.defaultsKey) == nil && defaults.object(forKey: absent.defaultsKey) == nil)
+        #expect(registrar.liveCount == 2)
+        try backup.restore(store: store, keys: keys)
+        #expect(keys.hotKey(for: live) == liveKey && keys.absentScriptActions == [absent])
+        #expect(keys.action(holding: absentKey) == absent)
+        #expect(registrar.liveCount == 3)
+        #expect(defaults.object(forKey: absent.defaultsKey) != nil)
+        var fired: [HotKeyAction] = []
+        keys.onFire = { fired.append($0) }
+        registrar.handlers[WindowHotKeyBinding(liveKey)]?()
+        registrar.handlers[WindowHotKeyBinding(absentKey)]?()
+        #expect(fired.map(\.title) == ["Live One"])
+        #expect(try ConfigurationBackup.snapshot(store: store, keys: keys) == backup)
+    }
+
+    @Test func scriptIDsAreForHotKeysOnly() throws {
+        let valid = "script:/Scripts/a.sh"
+        #expect(ConfigurationBackup.hotKeyAction(valid)?.scriptURL?.path == "/Scripts/a.sh")
+        #expect(ConfigurationBackup.action(valid) == nil)
+        _ = try ConfigurationBackup(hotKeys: [key(valid, 36)]).validated(keys: keys)
+        _ = try ConfigurationBackup(removedHotKeys: [valid]).validated(keys: keys)
+        for id in ["script:rel.sh", "script:/a/../b.sh", "script:/a//b.sh", "script:/a\0.sh", "script:/a/./b.sh", "script:/"] {
+            #expect(ConfigurationBackup.scriptAction(id) == nil)
+            #expect(throws: (any Error).self) { try ConfigurationBackup(hotKeys: [key(id, 36)]).validated(keys: keys) }
+            #expect(throws: (any Error).self) { try ConfigurationBackup(removedHotKeys: [id]).validated(keys: keys) }
+        }
+        let misplaced: [ConfigurationBackup] = [
+            .init(aliases: [.init(id: valid, value: "aa")]), .init(favorites: [valid]), .init(hiddenResultIDs: [valid]),
+        ]
+        for backup in misplaced {
+            #expect(throws: (any Error).self) { try backup.validated(keys: keys) }
+        }
+    }
 }

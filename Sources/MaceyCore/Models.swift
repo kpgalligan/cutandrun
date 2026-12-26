@@ -13,6 +13,9 @@ public enum ResultKind: String, Sendable {
 public enum IconSpec: Hashable, Sendable {
     case fileIcon(URL)
     case symbol(name: String, tintHex: String)
+    case emoji(String)
+    /// A PNG or JPEG file.
+    case image(URL)
 }
 
 public struct ScreenID: RawRepresentable, Hashable, Sendable {

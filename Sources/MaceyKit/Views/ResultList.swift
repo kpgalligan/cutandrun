@@ -129,7 +129,8 @@ struct ResultRow: View {
     }
 }
 
-/// `.fileIcon` shows the real Finder icon with no tile; `.symbol` draws a white SF Symbol on a tinted tile.
+/// `.fileIcon` shows the real Finder icon with no tile; `.symbol` draws a white SF Symbol on a tinted tile;
+/// `.emoji` and `.image` come from a script's metadata.
 struct IconTile: View {
     let icon: IconSpec
 
@@ -152,6 +153,22 @@ struct IconTile: View {
                         .foregroundStyle(Color.white)
                         .frame(width: Theme.iconGlyphSize, height: Theme.iconGlyphSize)
                 )
+        case .emoji(let text):
+            Text(text)
+                .font(.system(size: 18))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: Theme.iconTileSize, height: Theme.iconTileSize)
+        case .image(let url):
+            if let image = IconCache.image(for: url) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: Theme.iconTileSize, height: Theme.iconTileSize)
+            } else {
+                IconTile(icon: ScriptEntry.defaultIcon)
+            }
         }
     }
 }
@@ -165,6 +182,20 @@ enum IconCache {
         let image = NSWorkspace.shared.icon(forFile: url.path)
         if icons.count > 500 { icons.removeAll() }
         icons[url.path] = image
+        return image
+    }
+}
+
+extension IconCache {
+    /// nil marks a file that did not load, so it is not read again on every redraw.
+    private static var images: [String: NSImage?] = [:]
+
+    /// The picture stored in the file, nil when it does not load.
+    static func image(for url: URL) -> NSImage? {
+        if let cached = images[url.path] { return cached }
+        let image = NSImage(contentsOf: url)
+        if images.count > 500 { images.removeAll() }
+        images.updateValue(image, forKey: url.path)
         return image
     }
 }

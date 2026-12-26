@@ -3,7 +3,7 @@ import Foundation
 import os
 
 protocol ScriptRunning: Sendable {
-    func run(_ entry: ScriptEntry, in directory: URL, input: String) async throws -> ScriptOutput
+    func run(_ entry: ScriptEntry, in directory: URL, arguments: [String]) async throws -> ScriptOutput
 }
 
 struct ScriptOutput: Equatable, Sendable {
@@ -21,15 +21,21 @@ struct ScriptOutput: Equatable, Sendable {
 struct ScriptRunner: ScriptRunning {
     private let timeout: Duration
     private let outputLimit: Int
+    private let home: URL
 
-    init(timeout: Duration = .seconds(30), outputLimit: Int = 65_536) {
+    init(
+        timeout: Duration = .seconds(30),
+        outputLimit: Int = 65_536,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) {
         self.timeout = timeout
         self.outputLimit = max(0, outputLimit)
+        self.home = home
     }
 
-    func run(_ entry: ScriptEntry, in directory: URL, input: String) async throws -> ScriptOutput {
-        guard !input.utf8.contains(0) else { throw CocoaError(.fileReadInvalidFileName) }
-        let child = try await launch(entry, in: directory, input: input)
+    func run(_ entry: ScriptEntry, in directory: URL, arguments: [String]) async throws -> ScriptOutput {
+        guard !arguments.contains(where: { $0.utf8.contains(0) }) else { throw CocoaError(.fileReadInvalidFileName) }
+        let child = try await launch(entry, in: directory, arguments: arguments)
         defer { close(child.pipe) }
 
         let deadline = ContinuousClock.now + timeout
@@ -74,13 +80,13 @@ struct ScriptRunner: ScriptRunning {
 
     // Filesystem validation and spawn may block on a volume. Cancellation only sets a flag;
     // the supervisor remains the sole owner of the PID and descriptors.
-    private func launch(_ entry: ScriptEntry, in directory: URL, input: String) async throws -> Child {
+    private func launch(_ entry: ScriptEntry, in directory: URL, arguments: [String]) async throws -> Child {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global().async {
                     continuation.resume(with: Result {
-                        try spawn(entry, in: directory, input: input, cancelled: cancelled)
+                        try spawn(entry, in: directory, arguments: arguments, cancelled: cancelled)
                     })
                 }
             }
@@ -90,8 +96,9 @@ struct ScriptRunner: ScriptRunning {
     }
 
     private func spawn(
-        _ entry: ScriptEntry, in directory: URL, input: String, cancelled: OSAllocatedUnfairLock<Bool>
+        _ entry: ScriptEntry, in directory: URL, arguments: [String], cancelled: OSAllocatedUnfairLock<Bool>
     ) throws -> Child {
+        let workingDirectory = try workingDirectory(for: entry, in: directory)
         var actions: posix_spawn_file_actions_t?
         try Self.check(posix_spawn_file_actions_init(&actions))
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -107,9 +114,9 @@ struct ScriptRunner: ScriptRunning {
         try Self.check(posix_spawnattr_setsigdefault(&attributes, &signals))
         try Self.check(posix_spawnattr_setpgroup(&attributes, 0))
         if #available(macOS 26, *) {
-            try Self.check(posix_spawn_file_actions_addchdir(&actions, directory.path))
+            try Self.check(posix_spawn_file_actions_addchdir(&actions, workingDirectory.path))
         } else {
-            try Self.check(posix_spawn_file_actions_addchdir_np(&actions, directory.path))
+            try Self.check(posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path))
         }
 
         var descriptors = [Int32](repeating: -1, count: 2)
@@ -128,24 +135,46 @@ struct ScriptRunner: ScriptRunning {
         try Self.check(posix_spawn_file_actions_addclose(&actions, reader))
         try Self.check(posix_spawn_file_actions_addclose(&actions, writer))
 
-        let strings: [String] = ["/bin/sh", entry.url.path, input]
-        let arguments = strings.map { strdup($0) }
-        let environment = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+        let executable = entry.interpreter.executable
+        let strings = [executable] + entry.interpreter.arguments + [entry.url.path] + arguments
+        let argumentStrings = strings.map { strdup($0) }
+        var variables = ProcessInfo.processInfo.environment
+        if entry.metadata != nil { variables["PATH"] = Self.searchPath(variables["PATH"]) }
+        let environment = variables.map { strdup("\($0.key)=\($0.value)") }
         defer {
-            arguments.forEach { free($0) }
+            argumentStrings.forEach { free($0) }
             environment.forEach { free($0) }
         }
-        guard arguments.allSatisfy({ $0 != nil }), environment.allSatisfy({ $0 != nil }) else {
+        guard argumentStrings.allSatisfy({ $0 != nil }), environment.allSatisfy({ $0 != nil }) else {
             throw Self.error(ENOMEM)
         }
         var envp = environment + [nil]
-        var argv = arguments + [nil]
+        var argv = argumentStrings + [nil]
         var pid: pid_t = 0
-        try ScriptDiscovery.validate(entry.url, in: directory)
+        try ScriptDiscovery.validate(entry, in: directory)
         if cancelled.withLock({ $0 }) { throw CancellationError() }
-        try Self.check(posix_spawn(&pid, "/bin/sh", &actions, &attributes, &argv, &envp))
+        try Self.check(posix_spawn(&pid, executable, &actions, &attributes, &argv, &envp))
         spawned = true
         return (pid, reader)
+    }
+
+    private func workingDirectory(for entry: ScriptEntry, in directory: URL) throws -> URL {
+        guard let metadata = entry.metadata else { return directory }
+        let url = metadata.workingDirectory(scriptFolder: directory, home: home)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return url
+    }
+
+    /// `path` plus the folders where Homebrew installs, which a GUI app's own PATH lacks.
+    static func searchPath(_ path: String?) -> String {
+        // An empty entry in PATH means the working directory, so an empty PATH counts as unset.
+        let base = path.flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let folders = base.components(separatedBy: ":")
+        return (folders + ["/usr/local/bin", "/opt/homebrew/bin"].filter { !folders.contains($0) })
+            .joined(separator: ":")
     }
 
     /// Keep the leader unreaped until both signals have been sent, even if it exits on SIGTERM.

@@ -52,6 +52,21 @@ struct ConfigurationBackup: Codable, Equatable, Sendable {
         HotKeyAction.command(id: id) ?? appAction(id)
     }
 
+    static func scriptAction(_ id: String) -> HotKeyAction? {
+        guard id.hasPrefix("script:/"), !id.contains("\0") else { return nil }
+        let path = String(id.dropFirst(7))
+        let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard url.path.utf8.elementsEqual(path.utf8) else { return nil }
+        return .script(url: url, title: url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// The action a hotkey may belong to. Scripts can have a hotkey but no alias, favorite or hidden state.
+    static func hotKeyAction(_ id: String) -> HotKeyAction? {
+        action(id) ?? scriptAction(id)
+    }
+
     @MainActor
     static func snapshot(store: LauncherPreferencesStore, keys: HotKeySettings) throws -> Self {
         guard store.loadError == nil else { throw Failure.store }
@@ -80,7 +95,7 @@ struct ConfigurationBackup: Codable, Equatable, Sendable {
               favorites.allSatisfy({ links.contains($0) || listed($0) }),
               fallbackOrder.allSatisfy(usable.contains),
               hiddenResultIDs.allSatisfy(listed), aliases.map(\.id).allSatisfy(listed),
-              (hotKeys.map(\.id) + removedHotKeys).allSatisfy({ Self.action($0) != nil })
+              (hotKeys.map(\.id) + removedHotKeys).allSatisfy({ Self.hotKeyAction($0) != nil })
         else { throw Failure.invalid }
         for ids in [favorites, fallbackOrder, hiddenResultIDs, aliases.map(\.id), hotKeys.map(\.id) + removedHotKeys] {
             guard Set(ids).count == ids.count else { throw Failure.invalid }

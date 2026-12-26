@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
     private var snippetExpander: SnippetExpander?
+    private var scriptRuns: ScriptRunCenter?
 
     public override init() {
         super.init()
@@ -88,7 +89,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         expander.refresh()
         snippetExpander = expander
         let scripts = ScriptStore()
-        let scriptRunner = ScriptRunner()
+        let scriptRuns = ScriptRunCenter(runner: ScriptRunner())
+        self.scriptRuns = scriptRuns
         let settingsModel = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: clipboardStore,
@@ -116,7 +118,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             preferences: preferences
         )
         usage.onReset = { [weak root] in root?.rankingDidReset() }
-        scripts.onChange = { [weak root] in root?.updateScriptResults($0) }
+        scripts.onChange = { [weak root, weak scripts, weak hotKeys, weak scriptRuns] results in
+            root?.updateScriptResults(results)
+            guard let scripts else { return }
+            hotKeys?.updateScripts(scripts.entries.map(\.hotKeyAction))
+            scriptRuns?.prune(keeping: Set(scripts.entries.map(\.id)))
+        }
         preferences.onChange = { [weak root] in root?.preferencesDidChange() }
         root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }
         weak var weakModel: LauncherModel?
@@ -128,9 +135,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { screen, query in
             switch screen {
             case .scriptCommands:
-                return ScriptListScreenModel(store: scripts)
+                return ScriptListScreenModel(store: scripts, runs: scriptRuns)
             case .scriptInput:
-                return ScriptInputScreenModel(scriptID: query, store: scripts, runner: scriptRunner)
+                return ScriptInputScreenModel(
+                    scriptID: query, store: scripts, runs: scriptRuns, dismiss: { weakModel?.onDismiss?() }
+                )
             case .fileSearch:
                 return FileSearchScreenModel(query: query, files: files)
             case .askAI:
@@ -209,6 +218,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 performer.perform(.open(url))
                 return
             }
+            if action.scriptURL != nil {
+                guard self?.hotKeySettings?.action(id: action.id) != nil else { return }
+                Task { @MainActor in
+                    await scripts.refreshed()
+                    panelController?.toggle(script: action.id)
+                }
+                return
+            }
             switch action.target {
             case nil:
                 panelController?.toggle()
@@ -225,11 +242,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         hotKeys.refresh()
+        // Script hotkeys register once the folder has been read.
+        scripts.refresh()
         for action in HotKeyAction.allCases where hotKeys.unavailable.contains(action) {
             NSLog("Cut and Run: could not register the \(action.title) hotkey")
         }
 
         Task { await root.refreshApps() }
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let scriptRuns, scriptRuns.hasUnendedRuns else { return .terminateNow }
+        // Finishes when every run has ended or after 2 seconds, whichever is first.
+        let done = AsyncStream<Void>.makeStream()
+        Task {
+            await scriptRuns.stopAll()
+            done.continuation.finish()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            done.continuation.finish()
+        }
+        Task {
+            for await _ in done.stream {}
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     private static func reportSystemFailure(_ command: SystemCommand, _ failure: SystemCommandRunner.Failure) -> Bool {
@@ -267,6 +305,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showSettings(_ sender: Any?) {
         settingsWindow?.show()
+    }
+
+    @objc private func stopScripts(_ sender: Any?) {
+        Task { await scriptRuns?.stopAll() }
     }
 
     private func settingsMenuItem() -> NSMenuItem {
@@ -332,6 +374,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         show.target = self
         menu.addItem(show)
         menu.addItem(settingsMenuItem())
+        let stop = NSMenuItem(title: "Stop Running Scripts", action: #selector(stopScripts(_:)), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Quit Cut and Run",
@@ -340,5 +385,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         item.menu = menu
         statusItem = item
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action == #selector(stopScripts(_:)) ? scriptRuns?.isRunning == true : true
     }
 }

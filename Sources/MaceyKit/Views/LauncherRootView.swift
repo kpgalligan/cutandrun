@@ -83,7 +83,9 @@ struct LauncherRootView: View {
         } else if let scripts = model.top as? ScriptListScreenModel {
             ScriptListView(model: model, screen: scripts)
         } else if let input = model.top as? ScriptInputScreenModel {
-            ScriptInputView(screen: input)
+            // One script can replace another in a single update; its argument fields must not be reused.
+            ScriptInputView(model: model, screen: input)
+                .id(ObjectIdentifier(input))
         } else if let askScreen = model.top as? AskAIScreenModel {
             AskAIView(model: model, screen: askScreen)
         } else if let clipScreen = model.top as? ClipboardScreenModel {

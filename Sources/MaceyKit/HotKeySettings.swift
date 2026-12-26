@@ -50,6 +50,9 @@ public final class HotKeySettings {
     @ObservationIgnored public var onFire: (@MainActor (HotKeyAction) -> Void)?
 
     public private(set) var appActions: [HotKeyAction] = []
+    /// The scripts in the chosen folder.
+    public private(set) var scriptActions: [HotKeyAction] = []
+    /// Called after every `updateApps` and `updateScripts`.
     @ObservationIgnored public var onAppsChanged: (@MainActor () -> Void)?
     private var stored: [HotKeyAction: Stored] = [:]
     /// The keys in effect.
@@ -83,11 +86,28 @@ public final class HotKeySettings {
             guard action.defaultsKey == key else { continue }
             stored[action] = Self.storedValue(for: action, in: defaults)
         }
+        // The same for scripts, whose folder has not been read yet.
+        let scriptPrefix = "hotkeys.script:"
+        for key in defaults.dictionaryRepresentation().keys.sorted() where key.hasPrefix(scriptPrefix + "/") {
+            let url = URL(fileURLWithPath: String(key.dropFirst(scriptPrefix.count)), isDirectory: false)
+            let action = HotKeyAction.script(url: url, title: url.deletingPathExtension().lastPathComponent)
+            guard action.defaultsKey == key else { continue }
+            stored[action] = Self.storedValue(for: action, in: defaults)
+        }
         resolve()
     }
 
     public func action(id: String) -> HotKeyAction? {
-        HotKeyAction.command(id: id) ?? appActions.first { $0.id == id }
+        HotKeyAction.command(id: id) ?? appActions.first { $0.id == id } ?? scriptActions.first { $0.id == id }
+    }
+
+    /// Scripts with a recorded hotkey that are not in the chosen folder. Their keys stay reserved but are not registered.
+    public var absentScriptActions: [HotKeyAction] {
+        let active = Set(scriptActions)
+        return stored.compactMap { action, value in
+            guard action.scriptURL != nil, !active.contains(action), case .custom = value else { return nil }
+            return action
+        }.sorted { $0.id < $1.id }
     }
 
     public func updateApps(_ apps: [AppEntry]) {
@@ -95,6 +115,24 @@ public final class HotKeySettings {
         appActions = apps.map(HotKeyAction.app)
         for action in appActions where !previous.contains(action) {
             stored[action] = Self.storedValue(for: action, in: defaults)
+        }
+        resolve()
+        refresh()
+        onAppsChanged?()
+    }
+
+    /// Replaces the live scripts. Actions that are not scripts are dropped.
+    public func updateScripts(_ actions: [HotKeyAction]) {
+        let previous = Set(scriptActions)
+        scriptActions = actions.filter { $0.scriptURL != nil }
+        for action in scriptActions {
+            // Assigning to an existing key would keep the old action and its title, so remove it first.
+            let value = stored.removeValue(forKey: action)
+            if !previous.contains(action) {
+                stored[action] = Self.storedValue(for: action, in: defaults)
+            } else if let value {
+                stored[action] = value
+            }
         }
         resolve()
         refresh()
@@ -150,7 +188,7 @@ public final class HotKeySettings {
     /// key and no live registration, unless suspended.
     public func refresh() {
         guard !storedSuspended else { return }
-        let live = HotKeyAction.allCases + appActions
+        let live = HotKeyAction.allCases + appActions + scriptActions
         let active = Set(live)
         registrations = registrations.filter { active.contains($0.key) && hotKeys[$0.key] == $0.value.hotKey }
         for action in live where registrations[action] == nil {
@@ -162,9 +200,12 @@ public final class HotKeySettings {
 
     /// Gives `action` a new hotkey, or removes it with nil. `replacing` takes the key from the command
     /// that holds it, never from the launcher. Only `.assigned` changes what is stored.
+    /// An absent script can only have its hotkey removed.
     @discardableResult
     public func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) -> HotKeyAssignment {
-        guard self.action(id: action.id) != nil else { return .refused }
+        guard self.action(id: action.id) != nil || (hotKey == nil && absentScriptActions.contains(action)) else {
+            return .refused
+        }
         guard let hotKey else {
             registrations[action] = nil
             store(nil, for: action)
@@ -244,12 +285,12 @@ public final class HotKeySettings {
         var physical = Set<HotKey>()
         for binding in backup.hotKeys {
             let key = try restoreKey(for: binding)
-            guard let action = ConfigurationBackup.action(binding.id), updated[action] == nil,
+            guard let action = ConfigurationBackup.hotKeyAction(binding.id), updated[action] == nil,
                   physical.insert(key).inserted else { throw ConfigurationBackup.Failure.shortcuts }
             updated[action] = .custom(key)
         }
         for id in backup.removedHotKeys {
-            guard let action = ConfigurationBackup.action(id), updated[action] == nil else {
+            guard let action = ConfigurationBackup.hotKeyAction(id), updated[action] == nil else {
                 throw ConfigurationBackup.Failure.shortcuts
             }
             updated[action] = .removed
@@ -270,7 +311,7 @@ public final class HotKeySettings {
         let resolved = resolve(updated)
         let retainedUnavailable = unavailable.filter { resolved[$0] == hotKeys[$0] }
         var staged: [HotKeyAction: Registration] = [:]
-        for action in HotKeyAction.allCases + appActions where !retainedUnavailable.contains(action) {
+        for action in HotKeyAction.allCases + appActions + scriptActions where !retainedUnavailable.contains(action) {
             guard let key = resolved[action] else { continue }
             guard let registration = registrations.values.first(where: { $0.hotKey == key }) ?? registerKey(key)
             else { throw ConfigurationBackup.Failure.refused }
@@ -341,11 +382,16 @@ public final class HotKeySettings {
     /// key is already taken gets none.
     private func resolve() {
         let resolved = resolve(stored)
-        let active = Set(appActions)
         unavailable = unavailable.filter {
-            ($0.appURL == nil || active.contains($0)) && resolved[$0] != nil && resolved[$0] == hotKeys[$0]
+            !isAbsent($0) && resolved[$0] != nil && resolved[$0] == hotKeys[$0]
         }
         hotKeys = resolved
+    }
+
+    /// Whether `action` is an app or script that is not in the live lists.
+    private func isAbsent(_ action: HotKeyAction) -> Bool {
+        (action.appURL != nil && !appActions.contains(action))
+            || (action.scriptURL != nil && !scriptActions.contains(action))
     }
 
     private func resolve(_ stored: [HotKeyAction: Stored]) -> [HotKeyAction: HotKey] {
@@ -356,9 +402,8 @@ public final class HotKeySettings {
             resolved[action] = hotKey
         }
 
-        let active = Set(appActions)
-        let absent = stored.keys.filter { $0.appURL != nil && !active.contains($0) }.sorted { $0.id < $1.id }
-        let commands = HotKeyAction.allCases.filter { $0 != .launcher } + appActions + absent
+        let absent = stored.keys.filter(isAbsent).sorted { $0.id < $1.id }
+        let commands = HotKeyAction.allCases.filter { $0 != .launcher } + appActions + scriptActions + absent
         for action in [.launcher] + commands {
             if case .custom(let hotKey) = stored[action] {
                 give(hotKey, to: action)

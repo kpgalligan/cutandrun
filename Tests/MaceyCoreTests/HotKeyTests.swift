@@ -159,4 +159,16 @@ struct HotKeyTests {
         let fallbacks = try #require(sections("zzqx").last)
         #expect(!fallbacks.results.contains { $0.id == "macey.settings" })
     }
+
+    @Test func scriptActions() {
+        let url = URL(fileURLWithPath: "/Users/me/My Scripts/greet.sh", isDirectory: false)
+        let action = HotKeyAction.script(url: url, title: "Greet Someone")
+        #expect(action.id == "script:/Users/me/My Scripts/greet.sh")
+        #expect(action.defaultsKey == "hotkeys.script:/Users/me/My Scripts/greet.sh")
+        #expect(action.title == "Greet Someone" && action.scriptURL == url)
+        #expect(action.target == nil && action.appURL == nil && action.defaultHotKey == nil && action.layout == nil)
+        #expect(!HotKeyAction.allCases.contains(action))
+        #expect(HotKeyAction.command(id: action.id) == nil)
+        #expect(HotKeyAction.allCases.allSatisfy { $0.scriptURL == nil })
+    }
 }

@@ -78,9 +78,18 @@ public final class PanelController {
         }
     }
 
-    /// Shows the panel on the root, or on `screen`; also moves an already visible panel there.
-    public func show(screen: ScreenID? = nil) {
-        model.prepareForShow(opening: screen)
+    /// Hides the panel when it already shows this script, else shows it there.
+    func toggle(script id: String) {
+        if panel.isVisible, model.isShowing(script: id) {
+            hide()
+        } else {
+            show(screen: .scriptInput, query: id)
+        }
+    }
+
+    /// Shows the panel on the root, or on `screen` with `query`; also moves an already visible panel there.
+    public func show(screen: ScreenID? = nil, query: String = "") {
+        model.prepareForShow(opening: screen, query: query)
 
         let mouse = NSEvent.mouseLocation
         let display = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
