@@ -457,14 +457,14 @@ struct ClipboardScreenModelTests {
         (screen.selectedResult?.actions ?? []).prefix { $0.id != "pin" }.map { "\($0.id): \($0.title)" }
     }
 
-    /// Performs every leading action, then Cmd Shift V, and returns what each wrote.
+    /// Performs every leading action, then Shift Return, and returns what each wrote.
     private func written(_ screen: ClipboardScreenModel) throws -> [ClipPayload] {
         let start = clipboard.writes.count
         let result = try #require(screen.selectedResult)
         for action in result.actions.prefix(while: { $0.id != "pin" }) {
             model.perform(action, on: result)
         }
-        #expect(model.performShortcut("v", shift: true))
+        #expect(model.performShortcut(ScreenShortcut.shiftReturn))
         return Array(clipboard.writes.dropFirst(start))
     }
 
@@ -541,7 +541,7 @@ struct ClipboardScreenModelTests {
             screen.select(id: item.id)
             #expect(leading(screen) == ["paste: Paste to Safari", "copy: Copy to Clipboard"])
             #expect(screen.shortcuts.isEmpty)
-            #expect(!model.performShortcut("v", shift: true))
+            #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
         }
         #expect(clipboard.writes == writes)
     }
@@ -551,7 +551,7 @@ struct ClipboardScreenModelTests {
         store.record(.text("newer"), source: safari, at: now - 30)
         let screen = try open()
         screen.moveSelection(by: 1)
-        #expect(model.performShortcut("v", shift: true))
+        #expect(model.performShortcut(ScreenShortcut.shiftReturn))
         #expect(store.history.items.map(\.text) == ["hello", "newer"])
         #expect(store.history.items.first?.hasFormatting == true)
     }
@@ -564,7 +564,7 @@ struct ClipboardScreenModelTests {
         screen.perform(command: ClipboardCommand.pastePlain)
         #expect(clipboard.writes.isEmpty)
         if shortcut {
-            #expect(model.performShortcut("v", shift: true))
+            #expect(model.performShortcut(ScreenShortcut.shiftReturn))
         } else {
             model.performPrimary()
         }
@@ -582,37 +582,71 @@ struct ClipboardScreenModelTests {
         store.isEnabled = true
         let screen = try open()
         #expect(screen.shortcuts.isEmpty)
-        #expect(!model.performShortcut("v", shift: true))
+        #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
 
         recordFormatted()
         #expect(screen.shortcuts.count == 1)
         store.isEnabled = false
         #expect(screen.selectedItem != nil)
         #expect(screen.shortcuts.isEmpty)
-        #expect(!model.performShortcut("v", shift: true))
+        #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
         #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
         #expect(dismissals == 0)
     }
 
-    @Test func commandShiftVReachesTheShortcut() throws {
+    @Test func shiftReturnUsesPlainText() throws {
         recordFormatted()
-        _ = try open()
-        let field = LauncherTextField()
-        let model = self.model
-        field.onShortcut = { model.performShortcut($0, shift: $1) }
-        func press(_ characters: String, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
-            field.performKeyEquivalent(with: try #require(NSEvent.keyEvent(
+        let coordinator = SearchTextField.Coordinator(model: model)
+        func press(_ modifiers: NSEvent.ModifierFlags) throws {
+            #expect(coordinator.handleNewline(event: try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
-                keyCode: 9
-            )))
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+            ))))
         }
-        #expect(try !press("v", .command))
-        #expect(try !press("V", [.command, .shift, .option]))
-        #expect(clipboard.writes.isEmpty)
-        #expect(try press("V", [.command, .shift]))
-        #expect(clipboard.writes == [.text("hello")])
-        #expect(paster.pasted == [safari])
+        _ = try open()
+        try press([])
+        try press([.shift, .control])
+        #expect(clipboard.writes == [formatted, formatted])
+        try press(.shift)
+        try press([.shift, .capsLock])
+        #expect(clipboard.writes == [formatted, formatted, .text("hello"), .text("hello")])
+
+        // With the action list open it performs the selected action, as Return does.
+        model.actionsVisible = true
+        try press(.shift)
+        #expect(clipboard.writes.last == formatted)
+    }
+
+    @Test func shiftReturnIsReturnWithoutPlainText() throws {
+        store.isEnabled = true
+        store.record(.files(["/tmp/a"]), source: nil, at: now)
+        _ = try open()
+        #expect(SearchTextField.Coordinator(model: model).handleNewline(event: try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))))
+        #expect(clipboard.writes == [.files(["/tmp/a"])])
+    }
+
+    @Test func footerHintsDoWhatTheirKeysDo() throws {
+        recordFormatted()
+        let screen = try open()
+        model.perform(.primary)
+        #expect(clipboard.writes == [formatted])
+        model.perform(.shortcut(try #require(screen.shortcuts.first)))
+        #expect(clipboard.writes == [formatted, .text("hello")])
+        model.perform(.actions)
+        #expect(model.actionsVisible)
+        // Return belongs to the action list while it is open.
+        model.moveSelection(by: 3)
+        model.perform(.primary)
+        #expect(!model.actionsVisible)
+        #expect(clipboard.writes.last == .text("hello") && clipboard.writes.count == 3)
+        model.perform(.actions)
+        model.perform(.actions)
+        #expect(!model.actionsVisible)
+        model.perform(.alternate)
+        #expect(clipboard.writes.count == 3)
     }
 
     // MARK: Pin, delete, clear

@@ -20,7 +20,8 @@ struct LauncherRootView: View {
                 screenTitle: model.top.title,
                 primaryTitle: primaryTitle,
                 alternateTitle: alternateTitle,
-                shortcuts: model.top.selectedResult == nil || model.actionsVisible || model.previewURL != nil ? [] : model.top.shortcuts.filter(\.showsHint)
+                shortcuts: model.top.selectedResult == nil || model.actionsVisible || model.previewURL != nil ? [] : model.top.shortcuts.filter(\.showsHint),
+                onHint: { model.perform($0) }
             )
         }
         .frame(width: Theme.panelWidth)

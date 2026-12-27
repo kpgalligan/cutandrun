@@ -22,28 +22,40 @@ public protocol ScreenModel: AnyObject, Observable {
     func perform(command: String)
     /// Called once when the screen leaves the stack.
     func teardown()
-    /// Cmd-letter and Cmd-Shift-letter shortcuts for actions on `selectedResult`, shown in the footer.
+    /// Cmd-letter and Shift Return shortcuts for actions on `selectedResult`, shown in the footer.
     var shortcuts: [ScreenShortcut] { get }
 }
 
-/// A Cmd-letter or Cmd-Shift-letter key that performs `action` on the top screen's selected result.
+/// A Cmd-letter key or Shift Return that performs `action` on the top screen's selected result.
 public struct ScreenShortcut: Hashable, Sendable {
-    /// One lowercase letter, pressed with Command.
+    /// The `key` for Shift Return.
+    public static let shiftReturn = "shift-return"
+
+    /// One lowercase letter, pressed with Command, or `shiftReturn`.
     public let key: String
-    /// Whether Shift is held too.
-    public let shift: Bool
     public let title: String
     public let action: ResultAction
     /// Whether the footer shows it. False when it does the same as Return; the key still works.
     public let showsHint: Bool
 
-    public init(key: String, shift: Bool = false, title: String, action: ResultAction, showsHint: Bool = true) {
+    public init(key: String, title: String, action: ResultAction, showsHint: Bool = true) {
         self.key = key
-        self.shift = shift
         self.title = title
         self.action = action
         self.showsHint = showsHint
     }
+
+    var keyLabel: String {
+        key == Self.shiftReturn ? "Shift Return" : "Cmd \(key.uppercased())"
+    }
+}
+
+/// One of the footer's key hints, which can also be clicked.
+enum FooterHint: Equatable {
+    case primary
+    case alternate
+    case shortcut(ScreenShortcut)
+    case actions
 }
 
 extension ScreenModel {
@@ -236,14 +248,28 @@ public final class LauncherModel {
         }
     }
 
-    /// Cmd-letter, or Cmd-Shift-letter with `shift`: performs the top screen's shortcut for it on its selected result.
+    /// Cmd-letter or Shift Return: performs the top screen's shortcut for `key` on its selected result.
     @discardableResult
-    public func performShortcut(_ key: String, shift: Bool = false) -> Bool {
+    public func performShortcut(_ key: String) -> Bool {
         guard !actionsVisible, let result = top.selectedResult,
-              let shortcut = top.shortcuts.first(where: { $0.key == key && $0.shift == shift })
+              let shortcut = top.shortcuts.first(where: { $0.key == key })
         else { return false }
         perform(shortcut.action, on: result)
         return true
+    }
+
+    /// A click on a footer hint: does what its key does.
+    func perform(_ hint: FooterHint) {
+        switch hint {
+        case .primary:
+            performPrimary()
+        case .alternate:
+            performAlternate()
+        case .shortcut(let shortcut):
+            performShortcut(shortcut.key)
+        case .actions:
+            actionsVisible.toggle()
+        }
     }
 
     /// Hides the action list and removes the top screen unless it is the root.

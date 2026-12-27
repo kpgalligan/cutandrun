@@ -160,7 +160,7 @@ struct SettingsView: View {
                 paste.plainText
                     ? "Return pastes or copies clipboard text as plain text. "
                         + "Paste with Formatting stays in the Cmd K actions."
-                    : "Return pastes or copies clipboard text with its formatting. Cmd Shift V uses plain text."
+                    : "Return pastes or copies clipboard text with its formatting. Shift Return uses plain text."
             )
             LabeledContent("Accessibility") {
                 Text(model.accessibilityGranted ? "Allowed" : "Not allowed")

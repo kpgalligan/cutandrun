@@ -7,9 +7,8 @@ import SwiftUI
 final class LauncherTextField: NSTextField {
     var onToggleActions: (() -> Void)?
     var onAlternate: (() -> Void)?
-    /// Gets a single lowercase letter pressed with exactly Command or exactly Command and Shift, and
-    /// whether Shift was held; returns whether it was handled.
-    var onShortcut: ((String, Bool) -> Bool)?
+    /// Gets a single letter pressed with exactly Command; returns whether it was handled.
+    var onShortcut: ((String) -> Bool)?
     /// Called after the field takes keyboard focus.
     var onFocus: (() -> Void)?
     var wantsFocus = true
@@ -30,11 +29,11 @@ final class LauncherTextField: NSTextField {
             onAlternate?()
             return true
         }
-        if modifiers == .command || modifiers == [.command, .shift],
+        if modifiers == .command,
            let key = event.charactersIgnoringModifiers?.lowercased(),
            key.count == 1,
            key.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }),
-           onShortcut?(key, modifiers.contains(.shift)) == true {
+           onShortcut?(key) == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -82,8 +81,8 @@ struct SearchTextField: NSViewRepresentable {
         field.onAlternate = { [weak coordinator = context.coordinator] in
             coordinator?.model.performAlternate()
         }
-        field.onShortcut = { [weak coordinator = context.coordinator] key, shift in
-            coordinator?.model.performShortcut(key, shift: shift) ?? false
+        field.onShortcut = { [weak coordinator = context.coordinator] key in
+            coordinator?.model.performShortcut(key) ?? false
         }
         field.onFocus = { [weak coordinator = context.coordinator] in
             coordinator?.fieldDidTakeFocus()
@@ -158,6 +157,12 @@ struct SearchTextField: NSViewRepresentable {
         func handleNewline(event: NSEvent?) -> Bool {
             if model.topScreenID == .scriptInput || model.topScreenID == .pasteAccess,
                let event, event.type == .keyDown, event.isARepeat {
+                return true
+            }
+            // Without a Shift Return shortcut it is an ordinary Return.
+            if let event, event.type == .keyDown,
+               event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift,
+               model.performShortcut(ScreenShortcut.shiftReturn) {
                 return true
             }
             model.performPrimary()

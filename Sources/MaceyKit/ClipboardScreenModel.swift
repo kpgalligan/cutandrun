@@ -156,14 +156,14 @@ public final class ClipboardScreenModel: ScreenModel {
         )
     }
 
-    /// Cmd Shift V uses plain text. Empty while history is off, when `selectedItem` can still be a clip.
+    /// Shift Return uses plain text. Empty while history is off, when `selectedItem` can still be a clip.
     public var shortcuts: [ScreenShortcut] {
         guard store.isEnabled, let item = selectedItem, Self.isText(item), let action = plainActions.first else {
             return []
         }
         let title = action.id == ClipboardCommand.pastePlain ? "Paste Plain Text" : "Copy Plain Text"
         let differsFromReturn = item.hasFormatting && !pasteSettings.plainText
-        return [ScreenShortcut(key: "v", shift: true, title: title, action: action, showsHint: differsFromReturn)]
+        return [ScreenShortcut(key: ScreenShortcut.shiftReturn, title: title, action: action, showsHint: differsFromReturn)]
     }
 
     public func moveSelection(by delta: Int) {

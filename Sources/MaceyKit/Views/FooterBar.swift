@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// Footer: accent badge and screen title on the left, Return, Cmd Return, screen shortcut and Cmd K
-/// hints on the right.
+/// hints on the right. Clicking a hint does the same as its key.
 struct FooterBar: View {
     let screenTitle: String
     let primaryTitle: String?
     let alternateTitle: String?
     let shortcuts: [ScreenShortcut]
+    var onHint: (FooterHint) -> Void = { _ in }
 
     var body: some View {
         // Stacks offer their children equal shares, which cuts a short title beside a wide keycap even
@@ -43,40 +44,71 @@ struct FooterBar: View {
     }
 
     private var hints: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 0) {
             if let primaryTitle {
-                HStack(spacing: 6) {
-                    Text(primaryTitle)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Theme.primaryText)
-                    Keycap(label: "Return")
-                }
-                Rectangle()
-                    .fill(Theme.panelBorder)
-                    .frame(width: 1, height: 16)
+                hint(.primary, title: primaryTitle, key: "Return", prominent: true)
+                separator
             }
             if let alternateTitle {
-                HStack(spacing: 6) {
-                    Text(alternateTitle)
-                    Keycap(label: "Cmd Return")
-                }
-                Rectangle()
-                    .fill(Theme.panelBorder)
-                    .frame(width: 1, height: 16)
+                hint(.alternate, title: alternateTitle, key: "Cmd Return")
+                separator
             }
             ForEach(shortcuts, id: \.self) { shortcut in
-                HStack(spacing: 6) {
-                    Text(shortcut.title)
-                    Keycap(label: "Cmd \(shortcut.shift ? "Shift " : "")\(shortcut.key.uppercased())")
-                }
-                Rectangle()
-                    .fill(Theme.panelBorder)
-                    .frame(width: 1, height: 16)
+                hint(.shortcut(shortcut), title: shortcut.title, key: shortcut.keyLabel)
+                separator
             }
+            hint(.actions, title: "Actions", key: "Cmd K")
+        }
+        // The outer hints' own padding reaches into the footer's margins.
+        .padding(.horizontal, -FooterHintStyle.padding)
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Theme.panelBorder)
+            .frame(width: 1, height: 16)
+    }
+
+    private func hint(_ hint: FooterHint, title: String, key: String, prominent: Bool = false) -> some View {
+        Button {
+            onHint(hint)
+        } label: {
             HStack(spacing: 6) {
-                Text("Actions")
-                Keycap(label: "Cmd K")
+                Text(title)
+                    .fontWeight(prominent ? .medium : nil)
+                    .foregroundStyle(prominent ? Theme.primaryText : Theme.secondaryText)
+                Keycap(label: key)
             }
+        }
+        .buttonStyle(FooterHintStyle())
+        // Typing stays in the search field.
+        .focusable(false)
+    }
+}
+
+/// Fills the footer's height, so there is no gap to miss, and lights up under the pointer.
+private struct FooterHintStyle: ButtonStyle {
+    static let padding: CGFloat = 14
+
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration: configuration)
+    }
+
+    private struct Label: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, FooterHintStyle.padding)
+                .frame(height: Theme.footerHeight)
+                .background {
+                    RoundedRectangle(cornerRadius: Theme.rowRadius)
+                        .fill(Theme.chipBorder.opacity(configuration.isPressed ? 0.9 : hovering ? 0.5 : 0))
+                        .padding(5)
+                }
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
         }
     }
 }
