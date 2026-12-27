@@ -529,6 +529,144 @@ struct ClipboardHistoryTests {
         #expect(row(nil, nil)?.label == "Characters")
     }
 
+    // MARK: Text in images
+
+    private func image(_ name: String, text: String?, failed: Bool? = nil, pinned: Bool = false) -> ClipItem {
+        ClipItem(
+            kind: .image, text: "", imageFile: name, imageText: text, imageTextFailed: failed, copiedAt: now,
+            pinned: pinned
+        )
+    }
+
+    @Test func imageTextKeysDecodeToTheirState() throws {
+        func state(_ keys: String, kind: String = "image") throws -> ImageTextState? {
+            let json = #"{"id":"00000000-0000-0000-0000-000000000001","kind":"\#(kind)","text":"","#
+                + #""imageFile":"x.png","copiedAt":821692800,"pinned":false\#(keys)}"#
+            return try JSONDecoder().decode(ClipItem.self, from: Data(json.utf8)).imageTextState
+        }
+        #expect(try state("") == .notRead)
+        #expect(try state(#","imageText":"a""#) == .found("a"))
+        #expect(try state(#","imageText":"""#) == .noText)
+        #expect(try state(#","imageTextFailed":true"#) == .unreadable)
+        #expect(try state(#","imageText":"a""#, kind: "text") == nil)
+    }
+
+    @Test func imageTextKeysAreWrittenOnlyWhenSet() throws {
+        for item in [text("a", at: now), image("x.png", at: now)] {
+            #expect(!String(decoding: try JSONEncoder().encode(item), as: UTF8.self).contains("imageText"))
+        }
+        for item in [image("x.png", text: "a"), image("x.png", text: ""), image("x.png", text: nil, failed: true)] {
+            let data = try JSONEncoder().encode(item)
+            #expect(try JSONDecoder().decode(ClipItem.self, from: data) == item)
+        }
+    }
+
+    @Test func setImageTextChangesEveryClipWithTheFile() throws {
+        // Only a file on disk can hold two clips with one image.
+        let items = [image("a.png", at: now), text("a.png", at: now), image("b.png", at: now), image("a.png", at: now)]
+        let data = try JSONEncoder().encode(["items": items])
+        var history = try JSONDecoder().decode(ClipboardHistory.self, from: data)
+
+        let changed = history.setImageText(" \n one\ntwo \n", forImageFile: "a.png")
+        #expect(changed)
+        #expect(history.items.map(\.imageTextState) == [.found("one\ntwo"), nil, .notRead, .found("one\ntwo")])
+        #expect(history.items[1] == items[1] && history.items[2] == items[2])
+
+        let again = history.setImageText("one\ntwo", forImageFile: "a.png")
+        let unknown = history.setImageText("x", forImageFile: "c.png")
+        #expect(!again && !unknown)
+
+        history.setImageText(nil, forImageFile: "b.png")
+        #expect(history.items[2].imageTextState == .unreadable && history.items[2].imageText == nil)
+        history.setImageText(" \n", forImageFile: "b.png")
+        #expect(history.items[2].imageTextState == .noText && history.items[2].imageTextFailed == nil)
+
+        let long = String(repeating: "\u{E9}", count: ClipboardHistory.maxImageTextLength + 1)
+        history.setImageText(long, forImageFile: "b.png")
+        #expect(history.items[2].imageText == String(long.dropLast()))
+        #expect(ClipboardHistory.maxImageTextLength == 30_000)
+
+        let removed = history.removeImageText()
+        let removedAgain = history.removeImageText()
+        #expect(removed && !removedAgain)
+        #expect(history.items == items)
+    }
+
+    @Test func recopiedImageKeepsItsText() {
+        for read in [image("a.png", text: "words"), image("a.png", text: ""), image("a.png", text: nil, failed: true)] {
+            var history = history([read, text("b", at: now)])
+            history.insert(image("a.png", at: now + 1))
+            #expect(history.items.count == 2 && history.items[0].copiedAt == now + 1)
+            #expect(history.items[0].imageTextState == read.imageTextState)
+            #expect(history.unreadImageFiles.isEmpty)
+        }
+    }
+
+    @Test func unreadImagesAreListedNewestFirst() throws {
+        let items = [
+            image("c.png", at: now), image("read.png", text: "a"), image("b.png", at: now, pinned: true),
+            image("none.png", text: ""), text("t", at: now), image("c.png", at: now),
+            image("failed.png", text: nil, failed: true), image("a.png", at: now),
+        ]
+        let data = try JSONEncoder().encode(["items": items])
+        let history = try JSONDecoder().decode(ClipboardHistory.self, from: data)
+        #expect(history.unreadImageFiles == ["c.png", "b.png", "a.png"])
+    }
+
+    @Test(arguments: [
+        ("\u{FB01}le name", "file", true), ("STRASSE", "stra\u{DF}e", true), ("caf\u{E9}", "cafe", false),
+        ("Zanzibar\nHarbour", "harbour", true), ("Zanzibar\nHarbour", "zanzibar harbour", false),
+        ("words", "safari", true), ("words", "image", true), ("words", "zzqx", false),
+    ])
+    func imageTextSearchAgreesWithFoundation(words: String, query: String, found: Bool) {
+        var read = image("a.png", text: words)
+        read.sourceApp = "Safari"
+        let history = history([read, image("b.png", at: now), text("other", at: now)])
+        let expected = Set(history.items.filter { item in
+            [item.text, item.imageText, item.sourceApp, item.kind.label].contains { field in
+                field.map { containsAsFoundation($0, query) } == true
+            }
+        }.map(\.id))
+        #expect(listed(history, query) == expected)
+        #expect(expected.contains(read.id) == found)
+    }
+
+    @Test func textBudgetCountsImageText() {
+        let items = [
+            image("none.png", at: now), image("pin.png", text: String(repeating: "p", count: 100), pinned: true),
+            image("old.png", text: "\u{E9}\u{E9}"), image("new.png", text: "bbbb"),
+        ]
+        var history = history(items)
+        #expect(history.trim(unpinnedLimit: .max, textBudget: 8).isEmpty)
+        #expect(history.trim(unpinnedLimit: .max, textBudget: 7) == [items[2]])
+        #expect(history.items == [items[3], items[1], items[0]])
+    }
+
+    @Test func imageTextExcerpts() {
+        func excerpt(_ words: String?, _ query: String) -> String? {
+            image("a.png", text: words).imageTextExcerpt(matching: query)
+        }
+        #expect(excerpt("Zanzibar harbour\n\n meeting", " ZANZIBAR ") == "Zanzibar harbour meeting")
+        #expect(excerpt("twelve chars match", "match") == "…chars match")
+        #expect(excerpt("123456789 \n match\nnext", "match") == "123456789 match next")
+        #expect(excerpt("0 123456789 \n match\nnext", "match") == "…123456789 match next")
+        #expect(excerpt("die alte Hauptstra\u{DF}e 5", "STRASSE") == "…alte Hauptstra\u{DF}e 5")
+        #expect(excerpt("wir fahren zur alten Stra\u{DF}enbahn", "stra\u{DF}e") == "…zur alten Stra\u{DF}enbahn")
+        #expect(excerpt("we wrote a favourite about lighthouse paint", "lighthouse") == "…about lighthouse paint")
+        #expect(excerpt("see https://example.com/harbour/needle here", "needle") == "…com/harbour/needle here")
+        #expect(excerpt("one two  \n  three needle", "needle") == "…three needle")
+
+        let deep = String(repeating: "word ", count: 1_000) + "needle " + String(repeating: "tail ", count: 100)
+        let found = excerpt(deep, "needle")
+        #expect(found?.hasPrefix("…word word needle tail") == true && found?.count == 120)
+        #expect(excerpt(String(repeating: "x", count: 300), "x")?.count == 120)
+
+        #expect(excerpt("words", "other") == nil)
+        #expect(excerpt("words", " \n") == nil)
+        #expect(excerpt(nil, "words") == nil && excerpt("", "words") == nil)
+        #expect(text("words", at: now).imageTextExcerpt(matching: "words") == nil)
+    }
+
     // MARK: Catalog
 
     private func sections(_ content: RootContent) -> [ResultSection] {

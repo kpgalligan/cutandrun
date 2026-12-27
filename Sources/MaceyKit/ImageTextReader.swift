@@ -1,0 +1,189 @@
+import Foundation
+import IOKit.ps
+import MaceyCore
+
+/// Reads the text in the clipboard history's images, one at a time. New copies and the selected image are
+/// read whatever the power; older images only on power, from a minute after launch.
+@MainActor
+public final class ImageTextReader {
+    public static let launchDelay: Duration = .seconds(60)
+    /// The wait after each older image. A new copy or the selected image ends it, and it starts again after
+    /// that read.
+    public static let pause: Duration = .seconds(2)
+    /// The wait before looking again for older images that could not be read yet, for example on battery.
+    public static let retryDelay: Duration = .seconds(60)
+
+    private let store: ClipboardStore
+    private let recognizer: any TextRecognizing
+    private let onPower: @MainActor () -> Bool
+    private let sleep: @Sendable (Duration) async -> Void
+
+    /// The image the user is looking at, until its turn.
+    private var selected: String?
+    /// New copies waiting, newest last.
+    private var newCopies: [String] = []
+    /// Files whose text could not be saved. They are not read again before the next launch.
+    private var unsaved: Set<String> = []
+    private var backlogOpen = false
+    private var retryScheduled = false
+    private var loop: Task<Void, Never>?
+    /// Ends the wait after an older image: true when it passed, false when another image goes first.
+    private var pauseEnd: CheckedContinuation<Bool, Never>?
+
+    public init(
+        store: ClipboardStore,
+        recognizer: any TextRecognizing,
+        onPower: @escaping @MainActor () -> Bool = { ImageTextReader.systemOnPower() },
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
+        self.store = store
+        self.recognizer = recognizer
+        self.onPower = onPower
+        self.sleep = sleep
+    }
+
+    /// Call once at launch. Older images are read from `launchDelay` later.
+    public func start() {
+        let sleep = self.sleep
+        Task { [weak self] in
+            await sleep(Self.launchDelay)
+            self?.openBacklog()
+        }
+    }
+
+    /// Reads the image `file` that was just copied; nil only looks for work.
+    public func read(newCopy file: String?) {
+        if let file {
+            newCopies.removeAll { $0 == file }
+            newCopies.append(file)
+            endPause(passed: false)
+        }
+        run()
+    }
+
+    /// Reads the selected image next, in place of one still waiting.
+    public func read(selected file: String) {
+        selected = file
+        endPause(passed: false)
+        run()
+    }
+
+    /// Returns when no read is running or queued.
+    func settled() async {
+        while let loop {
+            await loop.value
+        }
+    }
+
+    // MARK: - Private
+
+    private func openBacklog() {
+        backlogOpen = true
+        run()
+    }
+
+    private func run() {
+        guard loop == nil else { return }
+        loop = Task { await work() }
+    }
+
+    private func work() async {
+        var pauseDue = false
+        while true {
+            if let file = nextRequested() {
+                await read(file)
+            } else if pauseDue {
+                pauseDue = await !pausePassed()
+            } else if let file = nextOlder() {
+                await read(file)
+                pauseDue = true
+            } else {
+                break
+            }
+        }
+        loop = nil
+        scheduleRetry()
+    }
+
+    private func read(_ file: String) async {
+        let text = await text(in: file)
+        store.setImageText(text, forImageFile: file)
+        // Still unread after its text was given to the store: the history could not be saved.
+        if store.unreadImageFiles.contains(file) { unsaved.insert(file) }
+    }
+
+    /// Waits for `pause`. Returns false as soon as another image is to be read first.
+    private func pausePassed() async -> Bool {
+        let sleep = self.sleep
+        let timer = Task { [weak self] in
+            await sleep(Self.pause)
+            guard !Task.isCancelled else { return }
+            self?.endPause(passed: true)
+        }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { pauseEnd = $0 }
+    }
+
+    private func endPause(passed: Bool) {
+        pauseEnd?.resume(returning: passed)
+        pauseEnd = nil
+    }
+
+    /// The selected image, or else the newest copy waiting.
+    private func nextRequested() -> String? {
+        let unread = readableFiles
+        if let file = selected {
+            selected = nil
+            if unread.contains(file) { return file }
+        }
+        while let file = newCopies.popLast() {
+            if unread.contains(file) { return file }
+        }
+        return nil
+    }
+
+    private func nextOlder() -> String? {
+        guard backlogOpen, let file = readableFiles.first, onPower() else { return nil }
+        return file
+    }
+
+    private var readableFiles: [String] {
+        store.unreadImageFiles.filter { !unsaved.contains($0) }
+    }
+
+    /// nil when the image cannot be read. The error is not logged: it can name the file.
+    private func text(in file: String) async -> String? {
+        guard let item = store.history.items.first(where: { $0.kind == .image && $0.imageFile == file }),
+              let url = store.imageURL(for: item) else { return nil }
+        return try? await recognizer.text(inImageAt: url)
+    }
+
+    private func scheduleRetry() {
+        guard !retryScheduled, !readableFiles.isEmpty else { return }
+        retryScheduled = true
+        let sleep = self.sleep
+        Task { [weak self] in
+            await sleep(Self.retryDelay)
+            self?.retry()
+        }
+    }
+
+    private func retry() {
+        retryScheduled = false
+        read(newCopy: nil)
+    }
+
+    // MARK: Power
+
+    public nonisolated static func systemOnPower() -> Bool {
+        let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
+        let source = snapshot.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
+        return onPower(source: source, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
+    /// Whether `source`, as `IOPSGetProvidingPowerSourceType` names it, is good for reading older images.
+    /// Unknown answers count as power, so a Mac without a battery is never held back.
+    public nonisolated static func onPower(source: String?, lowPowerMode: Bool) -> Bool {
+        !lowPowerMode && source != kIOPMBatteryPowerKey && source != kIOPMUPSPowerKey
+    }
+}

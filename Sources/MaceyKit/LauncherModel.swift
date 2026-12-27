@@ -83,7 +83,8 @@ public final class LauncherModel {
     @ObservationIgnored private let makeScreen: @MainActor (ScreenID, String) -> (any ScreenModel)?
 
     public private(set) var stack: [any ScreenModel]
-    public private(set) var actionSelection = 0
+    /// The highlighted row of the action list, 0 while it is closed.
+    public var actionSelection: Int { menu?.selection ?? 0 }
     @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
     /// Called at the start of every `prepareForShow(opening:query:)`.
     @ObservationIgnored public var onShow: (@MainActor () -> Void)?
@@ -92,9 +93,16 @@ public final class LauncherModel {
     private var menuResult: SearchResult?
     @ObservationIgnored private var observingMenuSelection = false
     private var menuActions: [ResultAction] = []
+    private var menuSelection = 0
     public var actionQuery = "" {
-        didSet { actionSelection = 0 }
+        didSet { menuSelection = 0 }
     }
+    /// How long Return does nothing after the action list closed on its own, so a press meant for the list
+    /// does not run the result's first action.
+    public static let returnHold: TimeInterval = 1
+    @ObservationIgnored var now: @MainActor () -> Date = { Date() }
+    /// When the action list closed on its own; nil when Return is not held.
+    @ObservationIgnored private var closedItselfAt: Date?
     private var preview: (url: URL, result: SearchResult)?
     public var previewURL: URL? {
         guard let preview, preview.result == top.selectedResult else { return nil }
@@ -102,14 +110,52 @@ public final class LauncherModel {
     }
 
     public var filteredActions: [ResultAction] {
-        guard actionsVisible else { return [] }
-        if actionQuery.isEmpty { return menuActions }
-        return menuActions.filter { $0.title.localizedCaseInsensitiveContains(actionQuery) }
+        menu?.filtered ?? []
+    }
+
+    private struct Menu {
+        let result: SearchResult
+        let actions: [ResultAction]
+        let filtered: [ResultAction]
+        let selection: Int
+    }
+
+    /// The open action list, nil when it is closed. When the selected result changed but kept its id, this
+    /// is the list of the new result with the same action highlighted, even before `followSelection` stores
+    /// it. nil too when that action is gone.
+    private var menu: Menu? {
+        guard let menuResult, let result = top.selectedResult, result.id == menuResult.id else { return nil }
+        let shown = matchingQuery(menuActions)
+        if result == menuResult {
+            return Menu(result: result, actions: menuActions, filtered: shown, selection: menuSelection)
+        }
+        let actions = listedActions(of: result)
+        let filtered = matchingQuery(actions)
+        guard shown.indices.contains(menuSelection) else {
+            return Menu(result: result, actions: actions, filtered: filtered, selection: 0)
+        }
+        let highlighted = shown[menuSelection].id
+        return filtered.firstIndex { $0.id == highlighted }.map {
+            Menu(result: result, actions: actions, filtered: filtered, selection: $0)
+        }
+    }
+
+    private func matchingQuery(_ actions: [ResultAction]) -> [ResultAction] {
+        actionQuery.isEmpty ? actions : actions.filter { $0.title.localizedCaseInsensitiveContains(actionQuery) }
+    }
+
+    /// The actions of `result`, and Quit for an app that is running.
+    private func listedActions(of result: SearchResult) -> [ResultAction] {
+        guard result.kind == .app, case .open(let url) = result.actions.first?.effect, canQuit(url) else {
+            return result.actions
+        }
+        return result.actions + [ResultAction(id: "quit", title: "Quit", effect: .quitApplication(url))]
     }
 
     public var inputText: String {
         get { actionsVisible ? actionQuery : query }
         set {
+            followSelection()
             if actionsVisible { actionQuery = newValue }
             else { query = newValue }
         }
@@ -143,21 +189,38 @@ public final class LauncherModel {
     }
 
     /// Whether the Cmd K action list is shown. Every change resets `actionSelection`;
-    /// it cannot become true while the top screen has no selected result.
+    /// it cannot become true while the top screen has no selected result. It stays true when the selected
+    /// result changes but keeps its id and the highlighted action.
     public var actionsVisible: Bool {
-        get { menuResult != nil && menuResult == top.selectedResult }
+        get { menu != nil }
         set {
+            closedItselfAt = nil
             actionQuery = ""
             menuResult = newValue ? top.selectedResult : nil
-            menuActions = menuResult?.actions ?? []
-            guard let result = menuResult else { return }
+            menuActions = menuResult.map(listedActions) ?? []
+            guard menuResult != nil else { return }
             preview = nil
             if top === root { root.select(root.selection) }
             observeMenuSelection()
-            if result.kind == .app, case .open(let url) = result.actions.first?.effect, canQuit(url) {
-                menuActions.append(ResultAction(id: "quit", title: "Quit", effect: .quitApplication(url)))
-            }
         }
+    }
+
+    /// Brings the stored list up to date with the selected result, or closes it and holds Return.
+    private func followSelection() {
+        guard let stored = menuResult, stored != top.selectedResult else { return }
+        if let menu {
+            menuResult = menu.result
+            menuActions = menu.actions
+            menuSelection = menu.selection
+        } else {
+            actionsVisible = false
+            closedItselfAt = now()
+        }
+    }
+
+    private var holdsReturn: Bool {
+        guard let closedItselfAt else { return false }
+        return (0..<Self.returnHold).contains(now().timeIntervalSince(closedItselfAt))
     }
 
     /// Selection and actions can change asynchronously, for example when a stream finishes.
@@ -170,12 +233,8 @@ public final class LauncherModel {
             Task { @MainActor in
                 guard let self else { return }
                 self.observingMenuSelection = false
-                guard self.menuResult != nil else { return }
-                if self.actionsVisible {
-                    self.observeMenuSelection()
-                } else {
-                    self.actionsVisible = false
-                }
+                self.followSelection()
+                if self.menuResult != nil { self.observeMenuSelection() }
             }
         }
     }
@@ -192,16 +251,20 @@ public final class LauncherModel {
     }
 
     public func moveSelection(by delta: Int) {
+        followSelection()
+        closedItselfAt = nil
         preview = nil
         if actionsVisible {
             let last = max(filteredActions.count - 1, 0)
-            actionSelection = min(max(actionSelection + delta, 0), last)
+            menuSelection = min(max(menuSelection + delta, 0), last)
         } else {
             top.moveSelection(by: delta)
         }
     }
 
     public func performPrimary() {
+        followSelection()
+        guard !holdsReturn else { return }
         guard previewURL == nil, let result = top.selectedResult else { return }
         let actions = menuResult != nil ? filteredActions : result.actions
         let index = menuResult != nil ? actionSelection : 0
@@ -210,6 +273,7 @@ public final class LauncherModel {
     }
 
     public func perform(_ action: ResultAction, on result: SearchResult) {
+        followSelection()
         guard result == top.selectedResult else { return }
         if menuResult != nil {
             guard filteredActions.contains(action) else { return }
@@ -256,6 +320,7 @@ public final class LauncherModel {
     /// action to perform; a repeat performs nothing.
     @discardableResult
     public func performShortcut(_ key: String, isRepeat: Bool = false) -> Bool {
+        followSelection()
         guard let result = top.selectedResult,
               let shortcut = top.shortcuts.first(where: { $0.key == key }),
               let action = actionsVisible ? listedAction(showing: shortcut.keyLabel) : shortcut.action
@@ -338,6 +403,7 @@ public final class LauncherModel {
             (top as? ScriptInputScreenModel)?.stopRun()
             pop()
         } else if !top.query.isEmpty {
+            closedItselfAt = nil
             top.query = ""
         } else {
             onDismiss?()
@@ -375,6 +441,7 @@ public final class LauncherModel {
     /// Cmd Return: performs the top screen's alternate action on its selected result. With the action
     /// list open it performs the row that shows the key.
     public func performAlternate() {
+        followSelection()
         guard let result = top.selectedResult,
               let action = actionsVisible ? listedAction(showing: Self.alternateKeyLabel) : top.alternateAction
         else { return }

@@ -464,6 +464,117 @@ extension LauncherModelTests {
         }
     }
 
+    /// A result whose actions are `titles`, each with its title as id and copied text.
+    private func result(_ id: String, _ titles: [String]) -> SearchResult {
+        SearchResult(
+            id: id, title: id, subtitle: "", kind: .command, alias: nil,
+            icon: .symbol(name: "star", tintHex: "#000000"),
+            actions: titles.map { ResultAction(id: $0, title: $0, effect: .copyText($0)) }
+        )
+    }
+
+    private func launcher(_ screen: ChangingScreen) -> LauncherModel {
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in screen }
+        launcher.push(.askAI, query: "")
+        return launcher
+    }
+
+    @Test(arguments: [false, true])
+    func openListFollowsAResultThatKeepsItsID(drained: Bool) async {
+        let screen = ChangingScreen()
+        screen.selectedResult = result("clip", ["Paste", "Pin", "Delete", "Clear"])
+        let launcher = launcher(screen)
+        launcher.actionsVisible = true
+        launcher.inputText = "e"
+        launcher.moveSelection(by: 1)
+        #expect(launcher.filteredActions.map(\.id) == ["Paste", "Delete", "Clear"])
+
+        screen.selectedResult = result("clip", ["Paste", "Paste Text", "Copy Text", "Pin", "Delete", "Clear"])
+        if drained { await drainMainQueue() }
+        #expect(launcher.actionsVisible && launcher.actionQuery == "e" && launcher.inputText == "e")
+        #expect(launcher.filteredActions.map(\.id) == ["Paste", "Paste Text", "Copy Text", "Delete", "Clear"])
+        #expect(launcher.actionSelection == 3 && launcher.footerPrimaryTitle == "Delete")
+
+        launcher.performPrimary()
+        #expect(performer.effects == [.copyText("Delete")])
+        #expect(!launcher.actionsVisible)
+    }
+
+    @Test func movingAndFilteringUseTheFollowedList() {
+        let screen = ChangingScreen()
+        screen.selectedResult = result("clip", ["Paste", "Delete"])
+        let launcher = launcher(screen)
+        launcher.actionsVisible = true
+        launcher.moveSelection(by: 1)
+        screen.selectedResult = result("clip", ["Paste", "Copy Text", "Pin", "Delete", "Clear"])
+        launcher.moveSelection(by: 1)
+        #expect(launcher.actionSelection == 4)
+        screen.selectedResult = result("clip", ["Copy Text", "Paste", "Clear"])
+        #expect(launcher.actionSelection == 2)
+        launcher.inputText = "copy"
+        #expect(launcher.filteredActions.map(\.id) == ["Copy Text"] && launcher.actionSelection == 0)
+        launcher.performPrimary()
+        #expect(performer.effects == [.copyText("Copy Text")])
+    }
+
+    @Test func emptyFilteredListStaysOpen() {
+        let screen = ChangingScreen()
+        screen.selectedResult = result("clip", ["Paste"])
+        let launcher = launcher(screen)
+        launcher.actionsVisible = true
+        launcher.inputText = "copy"
+        #expect(launcher.filteredActions.isEmpty)
+        screen.selectedResult = result("clip", ["Paste", "Copy Text"])
+        #expect(launcher.actionsVisible && launcher.inputText == "copy")
+        #expect(launcher.filteredActions.map(\.id) == ["Copy Text"] && launcher.actionSelection == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func returnIsHeldAfterTheListClosesOnItsOwn(drained: Bool) async {
+        let screen = ChangingScreen()
+        let launcher = launcher(screen)
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        launcher.now = { clock }
+        var performed = 0
+        for next in [result("clip", ["Paste", "Pin"]), result("other", ["Paste", "Delete"])] {
+            func close() async {
+                screen.selectedResult = result("clip", ["Paste", "Delete"])
+                launcher.actionsVisible = true
+                launcher.moveSelection(by: 1)
+                screen.selectedResult = next
+                if drained { await drainMainQueue() }
+                #expect(!launcher.actionsVisible && launcher.filteredActions.isEmpty)
+                launcher.performPrimary()
+                #expect(performer.effects.count == performed)
+            }
+            await close()
+            clock += LauncherModel.returnHold - 0.01
+            launcher.performPrimary()
+            #expect(performer.effects.count == performed)
+            clock += 0.01
+            launcher.performPrimary()
+            performed += 1
+            #expect(performer.effects.count == performed && performer.effects.last == .copyText("Paste"))
+
+            await close()
+            launcher.moveSelection(by: 1)
+            launcher.performPrimary()
+            performed += 1
+            #expect(performer.effects.count == performed)
+        }
+    }
+
+    @Test func closingTheListYourselfHoldsNothing() {
+        let screen = ChangingScreen()
+        screen.selectedResult = result("clip", ["Paste", "Delete"])
+        let launcher = launcher(screen)
+        launcher.now = { Date(timeIntervalSince1970: 1_800_000_000) }
+        launcher.actionsVisible = true
+        launcher.escape()
+        launcher.performPrimary()
+        #expect(performer.effects == [.copyText("Paste")])
+    }
+
     private func drainMainQueue() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

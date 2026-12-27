@@ -30,6 +30,13 @@ struct ClipboardScreenModelTests {
     let model: LauncherModel
     let dismissCounter = LauncherModelTests.Counter()
     let opener = Opener()
+    let textRequests = TextRequests()
+
+    /// The files of the images whose text the screen asked for.
+    @MainActor
+    final class TextRequests {
+        var files: [String] = []
+    }
 
     /// The URLs of every Open, in place of opening them.
     @MainActor
@@ -58,6 +65,7 @@ struct ClipboardScreenModelTests {
         let now = self.now
         let snippets = self.snippets
         let opener = self.opener
+        let textRequests = self.textRequests
         weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
             if screen == .snippetEditor {
@@ -84,6 +92,7 @@ struct ClipboardScreenModelTests {
                 pasteSettings: pasteSettings,
                 open: { opener.batches.append($0) },
                 dismiss: { launcher?.onDismiss?() },
+                readImageText: { textRequests.files.append($0) },
                 calendar: Self.calendar,
                 now: { now }
             )
@@ -1079,6 +1088,239 @@ struct ClipboardScreenModelTests {
         try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: old.path)
         _ = try open()
         #expect(!files.fileExists(atPath: old.path))
+    }
+
+    // MARK: Text in images
+
+    private static let words = "zanzibar harbour\nmeeting"
+
+    /// Records an image of `width` by 2 pixels, unread when `text` is nil, and returns its clip.
+    private func recordImage(width: Int = 3, text: String?, at date: Date? = nil) throws -> ClipItem {
+        store.isEnabled = true
+        let png = ClipFixture.png(width: width)
+        store.record(.image(png: png, width: width, height: 2), source: safari, at: date ?? now)
+        let file = ClipFixture.sha(png) + ".png"
+        if let text { store.setImageText(text, forImageFile: file) }
+        return try #require(store.history.items.first { $0.imageFile == file })
+    }
+
+    private var image: ClipPayload { .image(png: ClipFixture.png(), width: 3, height: 2) }
+
+    private func leadingTitles(_ screen: ClipboardScreenModel) -> [String] {
+        screen.selectedResult?.actions.prefix { $0.id != "pin" && $0.id != "unpin" }.map(\.title) ?? []
+    }
+
+    @Test func imageTextActionsAndKeys() throws {
+        _ = try recordImage(text: Self.words)
+        let screen = try open()
+        #expect(leadingTitles(screen) == ["Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text"])
+        #expect(actionIDs(screen) == [
+            "paste", "copy", "paste-plain", "copy-plain", "pin", "open", "delete", "clear", "turn-off",
+        ])
+        let copyText = try #require(screen.selectedResult?.actions.first { $0.id == "copy-plain" })
+        #expect(model.keyLabel(for: copyText) == "Cmd T")
+        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "d"])
+        #expect(model.footerPrimaryTitle == "Paste to Safari")
+        #expect(model.footerShortcuts.map(\.title) == ["Copy Text"] && model.footerAlternateTitle == nil)
+
+        model.performPrimary()
+        #expect(clipboard.writes == [image] && paster.pasted == [safari])
+        model.performAlternate()
+        #expect(clipboard.writes == [image, image] && paster.pasted.count == 1)
+
+        pasteSettings.copyInstead = true
+        #expect(leadingTitles(screen) == ["Copy to Clipboard", "Paste to Safari", "Copy Text", "Paste Text to Safari"])
+        #expect(model.performShortcut("t"))
+        #expect(clipboard.writes.last == .text(Self.words) && paster.pasted.count == 1)
+        pasteSettings.copyInstead = false
+
+        frontApps.current = nil
+        model.pop()
+        let untargeted = try open()
+        #expect(leadingTitles(untargeted) == ["Copy to Clipboard", "Copy Text"])
+        #expect(model.performShortcut("t"))
+        #expect(clipboard.writes.count == 4 && clipboard.writes.last == .text(Self.words))
+    }
+
+    @Test(arguments: [false, true])
+    func commandTCopiesTheTextOnce(listOpen: Bool) throws {
+        _ = try recordImage(text: Self.words)
+        _ = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        if listOpen { try openList(selecting: "clear") }
+        #expect(coordinator.handleKeyEquivalent(try key("t", repeated: true)))
+        #expect(clipboard.writes.isEmpty)
+        #expect(coordinator.handleKeyEquivalent(try key("t")))
+        #expect(clipboard.writes == [.text(Self.words)])
+        #expect(paster.pasted.isEmpty && dismissals == 1 && store.history.items.count == 1)
+    }
+
+    @Test func imagesWithoutTextHaveNoTextActions() throws {
+        let item = try recordImage(text: nil)
+        let screen = try open()
+        func hasNone() {
+            #expect(actionIDs(screen) == ["paste", "copy", "pin", "open", "delete", "clear", "turn-off"])
+            #expect(!model.performShortcut("t"))
+            #expect(model.footerAlternateTitle == "Copy" && model.footerShortcuts.isEmpty)
+        }
+        hasNone()
+        for text in ["", nil] {
+            store.setImageText(text, forImageFile: try #require(item.imageFile))
+            #expect(screen.selectedItem?.imageTextState == (text == nil ? .unreadable : .noText))
+            hasNone()
+        }
+        #expect(clipboard.writes.isEmpty)
+    }
+
+    @Test func pasteTextMovesTheImageToTheTop() throws {
+        let item = try recordImage(text: Self.words, at: now - 120)
+        store.record(.text("newer"), source: safari, at: now - 60)
+        let screen = try open()
+        screen.select(id: item.id)
+        try openList(selecting: "paste-plain")
+        model.performPrimary()
+        #expect(clipboard.writes == [.text(Self.words)] && paster.pasted == [safari])
+        #expect(store.history.items.first?.id == item.id && dismissals == 1)
+    }
+
+    @Test func blockedPasteTextThenUseCopy() throws {
+        permission.isGranted = false
+        _ = try recordImage(text: Self.words)
+        _ = try open()
+        try openList(selecting: "paste-plain")
+        let prompt = try openPrompt()
+        #expect(clipboard.writes.isEmpty && permission.requests == 0)
+        prompt.perform(command: PasteAccessCommand.useCopy)
+        #expect(clipboard.writes == [.text(Self.words)] && paster.pasted.isEmpty)
+        #expect(permission.requests == 0)
+    }
+
+    @Test func textArrivingKeepsTheHighlightedAction() throws {
+        let item = try recordImage(text: nil)
+        _ = try recordImage(width: 9, text: nil, at: now - 60)
+        let screen = try open()
+        screen.select(id: item.id)
+        try openList(selecting: "delete")
+        let before = model.filteredActions.map(\.id)
+
+        store.setImageText(Self.words, forImageFile: try #require(item.imageFile))
+        #expect(model.actionsVisible)
+        let added = model.filteredActions.map(\.id).filter { !before.contains($0) }
+        #expect(added == ["paste-plain", "copy-plain"] && model.filteredActions.count == before.count + 2)
+        #expect(model.filteredActions[model.actionSelection].id == "delete")
+
+        model.performPrimary()
+        #expect(store.history.items.count == 1 && !store.history.items.contains { $0.id == item.id })
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty && dismissals == 0)
+    }
+
+    @Test func textArrivingListsTheImageAndKeepsTheSelection() throws {
+        let older = try recordImage(width: 9, text: nil, at: now - 120)
+        store.setPinned(true, id: older.id)
+        let newer = try recordImage(text: nil, at: now - 60)
+        let screen = try open()
+        model.query = "zanzibar"
+        #expect(screen.selectedItem == nil && screen.sections.isEmpty)
+        let builds = screen.sectionBuilds
+
+        store.setImageText(Self.words, forImageFile: try #require(newer.imageFile))
+        #expect(screen.sections.flatMap(\.items).map(\.id) == [newer.id])
+        #expect(screen.selectedItem?.id == newer.id)
+        #expect(screen.sectionBuilds == builds + 1)
+
+        store.setImageText("zanzibar too", forImageFile: try #require(older.imageFile))
+        #expect(screen.sections.flatMap(\.items).map(\.id) == [older.id, newer.id])
+        #expect(screen.selectedItem?.id == newer.id)
+        #expect(screen.selectedResult?.id == "clip:\(newer.id.uuidString)")
+        model.performPrimary()
+        #expect(clipboard.writes == [image] && paster.pasted == [safari])
+
+        model.query = "zanzibar t"
+        #expect(screen.selectedItem?.id == older.id)
+    }
+
+    @Test func textArrivingForAnotherImageKeepsTheSelection() throws {
+        store.isEnabled = true
+        store.record(.text("zanzibar note"), source: safari, at: now - 120)
+        let item = try recordImage(text: nil, at: now - 60)
+        let screen = try open()
+        model.query = "zanzibar"
+        let selected = try #require(screen.selectedItem)
+        #expect(selected.text == "zanzibar note")
+        store.setImageText(Self.words, forImageFile: try #require(item.imageFile))
+        #expect(screen.sections.flatMap(\.items).map(\.id) == [item.id, selected.id])
+        #expect(screen.selectedItem?.id == selected.id)
+    }
+
+    @Test func imageTextNotesAndRequests() throws {
+        let item = try recordImage(text: nil)
+        let file = try #require(item.imageFile)
+        let screen = try open()
+        func note() -> String? { screen.selectedItem.flatMap { screen.imageTextNote(for: $0) } }
+        func request() throws { screen.requestImageText(for: try #require(screen.selectedItem)) }
+        #expect(note() == "Reading text…")
+        #expect(textRequests.files.isEmpty)
+        try request()
+        #expect(textRequests.files == [file])
+
+        store.readsImageText = false
+        #expect(note() == nil)
+        try request()
+        store.readsImageText = true
+        store.isEnabled = false
+        try request()
+        store.isEnabled = true
+        for (text, expected) in [
+            (nil, "Cut and Run could not read the text in this image"), ("", "No text found in this image"),
+            (Self.words, nil),
+        ] as [(String?, String?)] {
+            store.setImageText(text, forImageFile: file)
+            #expect(note() == expected)
+            try request()
+        }
+        #expect(textRequests.files == [file])
+
+        let text = ClipItem(kind: .text, text: "a", copiedAt: now)
+        #expect(screen.imageTextNote(for: text) == nil)
+        screen.requestImageText(for: text)
+        #expect(textRequests.files == [file])
+    }
+
+    @Test func unreadNoticeAndItsPlace() throws {
+        _ = try recordImage(text: nil, at: now - 60)
+        let screen = try open()
+        #expect(screen.unreadNotice == nil && screen.notice == nil)
+        model.query = "  "
+        #expect(screen.unreadNotice == nil)
+        model.query = "image"
+        let one = "The text in 1 image is not read yet, so search cannot find it. Older images are read while on power."
+        #expect(screen.unreadNotice == one && screen.notice == one)
+        let second = try recordImage(width: 9, text: nil)
+        let two = one.replacingOccurrences(of: "1 image", with: "2 images")
+        #expect(screen.notice == two)
+
+        for filter in ClipFilter.allCases {
+            screen.setFilter(filter)
+            #expect((screen.unreadNotice != nil) == (filter == .all || filter == .images))
+        }
+        screen.setFilter(.all)
+
+        pasteSettings.copyInstead = true
+        #expect(screen.accessNotice == PasteSettings.copyNotice && screen.notice == two)
+        clipboard.accessState = .denied
+        #expect(screen.notice == screen.accessNotice && screen.notice != two)
+        clipboard.accessState = .allowed
+        screen.select(id: second.id)
+        try FileManager.default.removeItem(at: try #require(store.imageURL(for: second)))
+        #expect(model.performShortcut("o"))
+        #expect(screen.notice == "This image is no longer on disk, so it cannot be opened.")
+
+        model.query = "imag"
+        store.readsImageText = false
+        #expect(screen.notice == PasteSettings.copyNotice)
+        store.readsImageText = true
+        store.isEnabled = false
+        #expect(screen.notice == nil)
     }
 
     // MARK: Page keys and held Return

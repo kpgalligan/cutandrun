@@ -13,7 +13,7 @@
 
 [Raycast](https://www.raycast.com) is the yardstick, and the repo has a [feature-by-feature comparison](docs/raycast-comparison.md). The goal isn't to replicate all of it. Cut and Run will more likely end up as a smaller app with more specific customizations. It will be open source, with no mix of free and pro features.
 
-Clipboard history is the current focus. Next up are searching for text inside copied images and pasting several clips in sequence.
+Clipboard history is the current focus. Next up is pasting several clips in sequence.
 
 ## What works today
 

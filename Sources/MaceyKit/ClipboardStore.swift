@@ -25,6 +25,7 @@ public final class ClipboardStore {
     /// How many copies of one image there can be.
     public static let openedImageNameLimit = 9
     public static let enabledDefaultsKey = "clipboard.enabled"
+    public static let imageTextOffKey = "clipboard.imageTextOff"
     public static let maxImageBytes = 10_000_000
     /// The limit for one RTF or HTML format.
     public static let maxFormatBytes = 2_000_000
@@ -37,6 +38,8 @@ public final class ClipboardStore {
 
     @ObservationIgnored let now: @MainActor () -> Date
     @ObservationIgnored var onCapturePolicyChange: (@MainActor () -> Void)?
+    /// Called with the file of a new image whose text is not read, and with nil when reading was turned on.
+    @ObservationIgnored var onUnreadImages: (@MainActor (String?) -> Void)?
     @ObservationIgnored private let imageBytes: @MainActor (ClipboardImageLimit) -> Int
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let openedImages: URL
@@ -48,6 +51,7 @@ public final class ClipboardStore {
     public private(set) var limit: ClipboardLimit
     public private(set) var imageLimit: ClipboardImageLimit
     private var storedEnabled: Bool
+    private var storedReadsImageText: Bool
 
     public private(set) var excludedBundleIDs: Set<String>
     public var retention: ClipboardRetention {
@@ -81,6 +85,7 @@ public final class ClipboardStore {
         )
         self.defaults = defaults
         self.storedEnabled = defaults.bool(forKey: Self.enabledDefaultsKey)
+        self.storedReadsImageText = !defaults.bool(forKey: Self.imageTextOffKey)
         let fileURL = directory.appendingPathComponent("history.json")
         let saved = (try? Data(contentsOf: fileURL)).flatMap {
             try? JSONDecoder().decode(ClipboardHistory.self, from: $0)
@@ -99,6 +104,22 @@ public final class ClipboardStore {
             storedEnabled = newValue
             defaults.set(newValue, forKey: Self.enabledDefaultsKey)
             onCapturePolicyChange?()
+            if newValue { onUnreadImages?(nil) }
+        }
+    }
+
+    /// On by default. Turning it off removes the text already read; when that cannot be saved it stays on.
+    public var readsImageText: Bool {
+        get { storedReadsImageText }
+        set {
+            guard newValue != storedReadsImageText else { return }
+            if !newValue {
+                var candidate = history
+                if candidate.removeImageText(), !commit(candidate) { return }
+            }
+            storedReadsImageText = newValue
+            defaults.set(!newValue, forKey: Self.imageTextOffKey)
+            if newValue { onUnreadImages?(nil) }
         }
     }
 
@@ -249,14 +270,33 @@ public final class ClipboardStore {
         candidate.insert(item, unpinnedLimit: limit.rawValue)
         if item.kind == .image { _ = removeImages(from: &candidate, over: imageLimit) }
         _ = candidate.removeExpired(retention: retention, now: now())
-        commit(candidate, created: created)
+        guard commit(candidate, created: created), item.kind == .image, let file = item.imageFile,
+              unreadImageFiles.contains(file) else { return }
+        onUnreadImages?(file)
+    }
+
+    /// The files of the images whose text is still to be read, newest first. Empty while nothing is read.
+    public var unreadImageFiles: [String] {
+        isEnabled && readsImageText ? history.unreadImageFiles : []
+    }
+
+    /// Stores the text read in the image `file`, nil when it could not be read. Returns false when the
+    /// result was dropped, because reading is off or the clip is gone, or changed nothing.
+    @discardableResult
+    public func setImageText(_ text: String?, forImageFile file: String) -> Bool {
+        guard isEnabled, readsImageText else { return false }
+        var candidate = history
+        guard candidate.setImageText(text, forImageFile: file) else { return false }
+        return commit(candidate)
     }
 
     /// What pasting `item` puts on the pasteboard; nil when its image file is missing or unreadable.
-    /// Text comes with the formats that can be read, or with none for `plainText`.
+    /// Text comes with the formats that can be read, or with none for `plainText`, which also gives the
+    /// text read in an image instead of the image.
     public func payload(for item: ClipItem, plainText: Bool = false) -> ClipPayload? {
         switch item.kind {
         case .image:
+            if plainText, case .found(let text) = item.imageTextState { return .text(text) }
             guard let url = imageURL(for: item), let data = try? Data(contentsOf: url) else { return nil }
             return .image(png: data, width: item.pixelWidth ?? 0, height: item.pixelHeight ?? 0)
         case .file:

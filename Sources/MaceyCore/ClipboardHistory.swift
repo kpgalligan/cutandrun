@@ -113,6 +113,8 @@ public enum ClipPayload: Hashable, Sendable {
 /// One recorded copy. `text` holds the string for text, code, link and colour, the paths joined
 /// by newlines for files, and is empty for images; `imageFile` is `<sha256>.png` for images.
 /// `rtfFile` and `htmlFile` are `<sha256>.rtf` and `<sha256>.html` for text copied with formatting.
+/// `imageText` is the text read in an image: nil when it was not read, empty when there was none.
+/// `imageTextFailed` is true when the image could not be read.
 public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public var kind: ClipKind
@@ -122,6 +124,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public var pixelHeight: Int?
     public var rtfFile: String?
     public var htmlFile: String?
+    public var imageText: String?
+    public var imageTextFailed: Bool?
     public var sourceApp: String?
     public var copiedAt: Date
     public var pinned: Bool
@@ -135,6 +139,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         pixelHeight: Int? = nil,
         rtfFile: String? = nil,
         htmlFile: String? = nil,
+        imageText: String? = nil,
+        imageTextFailed: Bool? = nil,
         sourceApp: String? = nil,
         copiedAt: Date,
         pinned: Bool = false
@@ -147,10 +153,20 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         self.pixelHeight = pixelHeight
         self.rtfFile = rtfFile
         self.htmlFile = htmlFile
+        self.imageText = imageText
+        self.imageTextFailed = imageTextFailed
         self.sourceApp = sourceApp
         self.copiedAt = copiedAt
         self.pinned = pinned
     }
+}
+
+/// What is known about the text in an image clip.
+public enum ImageTextState: Hashable, Sendable {
+    case notRead
+    case found(String)
+    case noText
+    case unreadable
 }
 
 public struct ClipDetail: Hashable, Sendable {
@@ -175,6 +191,8 @@ public struct ClipSection: Hashable, Sendable {
 
 extension ClipItem {
     private static let rowTitleLimit = 120
+    /// How many characters of an excerpt come before its first match.
+    private static let excerptLead = 12
 
     public var snippetText: String? {
         guard kind != .image, kind != .file,
@@ -208,13 +226,13 @@ extension ClipItem {
             let abbreviated = (first as NSString).abbreviatingWithTildeInPath
             return paths.count > 1 ? "\(abbreviated) and \(paths.count - 1) more" : abbreviated
         default:
-            return collapsedPrefix(Self.rowTitleLimit)
+            return Self.collapsedPrefix(text[...], Self.rowTitleLimit)
         }
     }
 
     /// The first `limit` characters of `text` with each whitespace run as one space and none leading or
     /// trailing. Reads no further than it needs to.
-    private func collapsedPrefix(_ limit: Int) -> String {
+    private static func collapsedPrefix(_ text: Substring, _ limit: Int) -> String {
         var collapsed = ""
         var appended = 0
         var spacePending = false
@@ -234,6 +252,36 @@ extension ClipItem {
             if appended > limit, collapsed.count > limit { break }
         }
         return String(collapsed.prefix(limit))
+    }
+
+    /// nil for clips that are not images.
+    public var imageTextState: ImageTextState? {
+        guard kind == .image else { return nil }
+        if let imageText, !imageText.isEmpty { return .found(imageText) }
+        if imageTextFailed == true { return .unreadable }
+        return imageText == nil ? .notRead : .noText
+    }
+
+    /// The part of an image's text around the first match of `query`, on one line of at most
+    /// `rowTitleLimit` characters, starting at a word where it can. nil when the text does not contain `query`.
+    public func imageTextExcerpt(matching query: String) -> String? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, case .found(let text) = imageTextState,
+              let match = text.range(of: needle, options: .caseInsensitive) else { return nil }
+        var start = text.index(match.lowerBound, offsetBy: -Self.excerptLead, limitedBy: text.startIndex)
+            ?? text.startIndex
+        guard start > text.startIndex else { return Self.collapsedPrefix(text[...], Self.rowTitleLimit) }
+        // The lead begins inside a word: begin at the next word instead, when the lead has one.
+        if !text[text.index(before: start)].isWhitespace,
+           let gap = text[start..<match.lowerBound].firstIndex(where: \.isWhitespace) {
+            start = gap
+        }
+        return "…" + Self.collapsedPrefix(text[start...], Self.rowTitleLimit - 1)
+    }
+
+    /// UTF-8 bytes of text this clip counts against the text budget.
+    fileprivate var textBytes: Int {
+        text.utf8.count + (imageText?.utf8.count ?? 0)
     }
 
     public var filePaths: [String] {
@@ -518,9 +566,11 @@ private struct ClipNeedle {
 /// Recorded copies, newest first. `insert` keeps the unpinned items within a count and a text budget.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
     public static let unpinnedLimit = ClipboardLimit.default.rawValue
-    /// UTF-8 bytes of unpinned `text`.
+    /// UTF-8 bytes of unpinned `text` and `imageText`.
     public static let textBudgetBytes = 25_000_000
     public static let maxTextLength = 100_000
+    /// Characters kept of the text in one image.
+    public static let maxImageTextLength = 30_000
 
     public private(set) var items: [ClipItem]
 
@@ -529,7 +579,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     }
 
     /// Puts `item` first, merging it with an earlier copy of the same content. The merged item keeps
-    /// only the earlier id and pin, so formatting the new copy lacks is gone.
+    /// only the earlier id, pin and text read from the image, so formatting the new copy lacks is gone.
     /// Returns the unpinned items dropped to stay within the limits.
     @discardableResult
     public mutating func insert(
@@ -549,6 +599,8 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 pixelHeight: item.pixelHeight,
                 rtfFile: item.rtfFile,
                 htmlFile: item.htmlFile,
+                imageText: existing.imageText,
+                imageTextFailed: existing.imageTextFailed,
                 sourceApp: item.sourceApp,
                 copiedAt: item.copiedAt,
                 pinned: existing.pinned
@@ -576,12 +628,12 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             index -= 1
         }
 
-        var textBytes = items.reduce(0) { $1.pinned ? $0 : $0 + $1.text.utf8.count }
+        var textBytes = items.reduce(0) { $1.pinned ? $0 : $0 + $1.textBytes }
         index = items.count - 1
         while textBytes > textBudget, index > newest {
-            if !items[index].pinned, !items[index].text.isEmpty {
+            if !items[index].pinned, items[index].textBytes > 0 {
                 let item = items.remove(at: index)
-                textBytes -= item.text.utf8.count
+                textBytes -= item.textBytes
                 removed.append(item)
             }
             index -= 1
@@ -611,6 +663,48 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             items.removeAll { ids.contains($0.id) }
         }
         return removed
+    }
+
+    // MARK: Text in images
+
+    /// The files of the images whose text was not read yet, newest first, each once.
+    public var unreadImageFiles: [String] {
+        var seen: Set<String> = []
+        return items.compactMap { item in
+            guard item.imageTextState == .notRead, let file = item.imageFile, seen.insert(file).inserted
+            else { return nil }
+            return file
+        }
+    }
+
+    /// Stores the text read in the image `file` with every clip that uses it; nil when it could not be
+    /// read. Returns whether a clip changed.
+    @discardableResult
+    public mutating func setImageText(_ text: String?, forImageFile file: String) -> Bool {
+        let kept = text.map {
+            String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxImageTextLength))
+        }
+        let failed: Bool? = kept == nil ? true : nil
+        var changed = false
+        for index in items.indices where items[index].kind == .image && items[index].imageFile == file {
+            guard items[index].imageText != kept || items[index].imageTextFailed != failed else { continue }
+            items[index].imageText = kept
+            items[index].imageTextFailed = failed
+            changed = true
+        }
+        return changed
+    }
+
+    /// Makes every image unread again. Returns whether a clip changed.
+    @discardableResult
+    public mutating func removeImageText() -> Bool {
+        var changed = false
+        for index in items.indices where items[index].imageText != nil || items[index].imageTextFailed != nil {
+            items[index].imageText = nil
+            items[index].imageTextFailed = nil
+            changed = true
+        }
+        return changed
     }
 
     @discardableResult
@@ -662,6 +756,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             guard filter.matches(item.kind) else { return false }
             guard let needle else { return true }
             return needle.matches(item.text)
+                || item.imageText.map(needle.matches) == true
                 || item.sourceApp.map(needle.matches) == true
                 || needle.matches(item.kind.label)
         }

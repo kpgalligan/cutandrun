@@ -11,6 +11,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
+    private var imageTextReader: ImageTextReader?
     private var snippetExpander: SnippetExpander?
     private var scriptRuns: ScriptRunCenter?
 
@@ -78,6 +79,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         clipboardStore.onCapturePolicyChange = { [weak watcher] in
             watcher?.discardPendingChange()
         }
+        let reader = ImageTextReader(store: clipboardStore, recognizer: VisionTextRecognizer())
+        clipboardStore.onUnreadImages = { [weak reader] in reader?.read(newCopy: $0) }
+        reader.start()
+        imageTextReader = reader
         watcher.start()
         pasteboardWatcher = watcher
         let snippetStore = SnippetStore()
@@ -157,7 +162,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     paster: paster,
                     pasteSettings: pasteSettings,
                     open: { $0.forEach { performer.perform(.open($0)) } },
-                    dismiss: { weakModel?.onDismiss?() }
+                    dismiss: { weakModel?.onDismiss?() },
+                    readImageText: { [weak reader] in reader?.read(selected: $0) }
                 )
             case .snippets:
                 return SnippetsScreenModel(

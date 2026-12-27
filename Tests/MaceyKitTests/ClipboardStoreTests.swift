@@ -821,6 +821,178 @@ struct ClipboardStoreTests {
         #expect(store.history.items.isEmpty)
     }
 
+    // MARK: Text in images
+
+    private var historyJSON: String {
+        (try? String(contentsOf: fixture.directory.appendingPathComponent("history.json"), encoding: .utf8)) ?? ""
+    }
+
+    /// Records `pngs[index]` and stores `text` for it.
+    private func recordRead(_ index: Int, text: String, in store: ClipboardStore, at date: Date? = nil) throws -> ClipItem {
+        store.record(.image(png: Self.pngs[index], width: index + 3, height: 2), source: nil, at: date ?? now)
+        #expect(store.setImageText(text, forImageFile: imageName(index)))
+        return try #require(store.history.items.first)
+    }
+
+    @Test func todaysFileLoadsWithTheImageUnread() throws {
+        let image = String(repeating: "a", count: 64) + ".png"
+        let json = #"""
+        {"items":[
+            {"id":"00000000-0000-0000-0000-000000000001","kind":"text","text":"hello","rtfFile":"\#(rtfName)","htmlFile":"\#(htmlName)","copiedAt":821692800,"pinned":false},
+            {"id":"00000000-0000-0000-0000-000000000002","kind":"image","text":"","imageFile":"\#(image)","pixelWidth":3,"pixelHeight":2,"copiedAt":821692799,"pinned":true}
+        ]}
+        """#
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: fixture.directory.appendingPathComponent("history.json"))
+        let store = enabledStore()
+        #expect(store.history.items.map(\.imageTextState) == [nil, .notRead])
+        #expect(store.history.items[0].hasFormatting)
+        #expect(store.unreadImageFiles == [image])
+
+        #expect(store.setImageText("words", forImageFile: image))
+        #expect(store.revision == 1 && store.unreadImageFiles.isEmpty)
+        let reloaded = makeStore()
+        #expect(reloaded.history == store.history)
+        #expect(reloaded.history.items[1].imageTextState == .found("words"))
+    }
+
+    @Test func imageTextGoesWithItsClip() throws {
+        var clock = now
+        let store = ClipboardStore(directory: fixture.directory, defaults: fixture.defaults, now: { clock })
+        store.isEnabled = true
+        let removed = try recordRead(0, text: "zanzibar", in: store)
+        #expect(historyJSON.contains("zanzibar"))
+        store.remove(id: removed.id)
+        #expect(!historyJSON.isEmpty && !historyJSON.contains("zanzibar"))
+
+        _ = try recordRead(0, text: "zanzibar", in: store)
+        store.clearUnpinned()
+        #expect(!historyJSON.contains("zanzibar"))
+
+        _ = try recordRead(0, text: "zanzibar", in: store)
+        clock += 86_400
+        store.retention = .oneDay
+        #expect(store.history.items.isEmpty && !historyJSON.contains("zanzibar"))
+    }
+
+    @Test func smallerLimitRemovesTheTextOfItsImages() throws {
+        fixture.defaults.set(2_500, forKey: "clipboard.unpinnedLimit")
+        var items = (0..<1_000).map { ClipItem(kind: .text, text: "clip \($0)", copiedAt: now) }
+        items.append(ClipItem(kind: .image, text: "", imageFile: imageName(0), imageText: "zanzibar", copiedAt: now))
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(["items": items]).write(to: fixture.directory.appendingPathComponent("history.json"))
+        let store = makeStore()
+        #expect(store.history.items.last?.imageTextState == .found("zanzibar"))
+        store.setLimit(.oneThousand)
+        #expect(store.history.items.count == 1_000 && !historyJSON.contains("zanzibar"))
+    }
+
+    @Test func droppedImageTextChangesNothing() throws {
+        let store = enabledStore()
+        recordImage(0, in: store)
+        let file = imageName(0)
+
+        store.isEnabled = false
+        #expect(store.unreadImageFiles.isEmpty && !store.setImageText("words", forImageFile: file))
+        store.isEnabled = true
+        store.readsImageText = false
+        #expect(store.unreadImageFiles.isEmpty && !store.setImageText("words", forImageFile: file))
+        store.readsImageText = true
+        #expect(store.revision == 1 && store.unreadImageFiles == [file])
+
+        store.remove(id: try #require(store.history.items.first?.id))
+        #expect(!store.setImageText("words", forImageFile: file))
+        #expect(store.revision == 2 && store.history.items.isEmpty)
+    }
+
+    @Test func turningImageTextOffRemovesIt() throws {
+        let store = enabledStore()
+        #expect(store.readsImageText)
+        _ = try recordRead(0, text: "zanzibar", in: store)
+        _ = try recordRead(1, text: "", in: store)
+        let revision = store.revision
+
+        store.readsImageText = false
+        #expect(store.revision == revision + 1)
+        #expect(store.history.items.map(\.imageTextState) == [.notRead, .notRead])
+        #expect(!historyJSON.contains("zanzibar"))
+        #expect(fixture.defaults.bool(forKey: ClipboardStore.imageTextOffKey))
+        #expect(!makeStore().readsImageText)
+
+        store.readsImageText = true
+        #expect(makeStore().readsImageText)
+        #expect(store.revision == revision + 1 && store.unreadImageFiles == [imageName(1), imageName(0)])
+    }
+
+    @Test func imageTextStaysOnWhenItsTextCannotBeRemoved() throws {
+        let store = enabledStore()
+        _ = try recordRead(0, text: "zanzibar", in: store)
+        let before = store.history
+        let revision = store.revision
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+
+        store.readsImageText = false
+        #expect(store.readsImageText && !fixture.defaults.bool(forKey: ClipboardStore.imageTextOffKey))
+        #expect(store.history == before && store.revision == revision)
+
+        try FileManager.default.removeItem(at: file)
+        store.readsImageText = false
+        #expect(!store.readsImageText && fixture.defaults.bool(forKey: ClipboardStore.imageTextOffKey))
+        #expect(store.history.items.map(\.imageTextState) == [.notRead] && !historyJSON.contains("zanzibar"))
+    }
+
+    @Test func imageTextTurnsOffWithoutASaveWhenNoneWasRead() throws {
+        let store = enabledStore()
+        recordImage(0, in: store)
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.readsImageText = false
+        #expect(!store.readsImageText && fixture.defaults.bool(forKey: ClipboardStore.imageTextOffKey))
+    }
+
+    @Test func unreadImagesAreReported() throws {
+        let store = makeStore()
+        var reported: [String?] = []
+        store.onUnreadImages = { reported.append($0) }
+        store.isEnabled = true
+        #expect(reported == [nil])
+
+        store.record(.text("hello"), source: nil, at: now)
+        recordImage(0, in: store)
+        #expect(reported == [nil, imageName(0)])
+        store.setImageText("words", forImageFile: imageName(0))
+        recordImage(0, in: store)
+        #expect(store.history.items.first?.imageTextState == .found("words"))
+        #expect(reported == [nil, imageName(0)])
+
+        store.readsImageText = false
+        recordImage(1, in: store)
+        store.isEnabled = false
+        recordImage(2, in: store)
+        #expect(reported.count == 2)
+        store.isEnabled = true
+        store.readsImageText = true
+        #expect(reported == [nil, imageName(0), nil, nil])
+    }
+
+    @Test func plainPayloadOfAnImageIsItsText() throws {
+        let store = enabledStore()
+        let image = ClipPayload.image(png: Self.pngs[0], width: 3, height: 2)
+        recordImage(0, in: store)
+        func payload(plainText: Bool) throws -> ClipPayload? {
+            store.payload(for: try #require(store.history.items.first), plainText: plainText)
+        }
+        #expect(try payload(plainText: true) == image)
+        for (text, expected) in [("words", ClipPayload.text("words")), ("", image), (nil, image)] {
+            store.setImageText(text, forImageFile: imageName(0))
+            #expect(try payload(plainText: true) == expected)
+            #expect(try payload(plainText: false) == image)
+        }
+    }
+
     // MARK: Formatting
 
     private let rtf = Data(#"{\rtf1\ansi {\b hello}}"#.utf8)

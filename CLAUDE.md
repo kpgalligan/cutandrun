@@ -38,6 +38,10 @@ Change app target settings and Info.plist keys in `project.yml`, never in the ge
 
 With the Cmd K list open, a key runs the row that shows it (`LauncherModel.keyLabel(for:)`), whatever row is selected. A key no listed row shows does nothing, except Shift Return, which is then Return. Repeats of Cmd Return and Cmd-letter shortcuts do nothing.
 
+An open Cmd K list follows a selected result that changes but keeps its `id`: it stays open with the highlight on the same action `id`. When that action or the result is gone the list closes on its own, and Return then does nothing for `LauncherModel.returnHold`.
+
+On an image clip whose text was read, Cmd T copies the text, and the plain-text commands (`paste-plain`, `copy-plain`) act on the text instead of the image.
+
 Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `CommandCatalog.all`, the `makeScreen` switch in `AppDelegate`, and the `as?` chain in `LauncherRootView.screenBody`. A missing case in the last two fails silently (no push, or an empty body). Screens with their own text fields also need handling in `Views/SearchField.swift`.
 
 `PanelController` hosts the SwiftUI root in a non-activating `NSPanel`, resizes it to the height the view reports, and hides it on losing key focus. Hiding or re-showing pops to the root and calls `teardown()` on removed screens.
@@ -51,8 +55,11 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Open on an image clip hands other apps a copy in `ClipboardStore.defaultOpenedImagesDirectory`, never the stored file. Delete and Clear Unpinned History remove a clip's unchanged copies. A copy another app changed is never overwritten and goes only in the sweep, a day after its last open or change.
 - The clip preview (`ClipPreviewScrollView`) is a TextKit 2 `NSTextView`. Never read its `layoutManager`: that switches it to TextKit 1.
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
-- Clipboard history limits: the history size (1,000 unpinned clips by default), 25 MB of unpinned text and the image limit (1 GB of unpinned images by default). Limits remove clips only on a new copy or a confirmed smaller limit, never at launch or when Settings opens.
-- Clipboard search must list exactly what `range(of:options: .caseInsensitive)` finds. The byte scan in `ClipNeedle` decides only ASCII text between ASCII neighbours.
+- Clipboard history limits: the history size (1,000 unpinned clips by default), 25 MB of unpinned text (text read from images included) and the image limit (1 GB of unpinned images by default). Limits remove clips only on a new copy or a confirmed smaller limit, never at launch or when Settings opens.
+- Text in copied images is read on this Mac by `VisionTextRecognizer`, the only file that imports Vision; everything else uses the `TextRecognizing` protocol. `ImageTextReader` reads one image at a time: new copies and the selected image at once, older images only on power. Nothing is read while clipboard history or "Read text in images" is off, and turning that setting off deletes the text.
+- `VisionTextRecognizer` reads an image in overlapping tiles of at most 1,024 px, because Vision misses small text in a larger image; `ImageTextLayout` (MaceyCore) joins and orders the lines. Give Vision each tile as a bitmap of its own, never a `CGImage.cropping(to:)` result: that crashed Core Image.
+- The text read in an image is `ClipItem.imageText`, kept only in the clipboard history's `history.json`. Never log it, and change it only through `ClipboardStore.setImageText`.
+- Clipboard search must list exactly what `range(of:options: .caseInsensitive)` finds in a clip's text, image text, source app and type. The byte scan in `ClipNeedle` decides only ASCII text between ASCII neighbours.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
 - Switch Windows lists and controls other apps' windows through `WindowListing`, implemented by `SystemWindowAccess`. `AXUIElementSetMessagingTimeout` applies only to the exact element object it is called on, so set it on every element before messaging it, and never change the process-wide timeout.

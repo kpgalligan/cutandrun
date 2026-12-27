@@ -133,7 +133,8 @@ struct ClipboardView: View {
                         ForEach(sections, id: \.title) { section in
                             SectionHeader(title: section.title)
                             ForEach(section.items) { item in
-                                ClipRow(item: item, selected: item.id == selectedID, calendar: screen.calendar)
+                                let title = item.imageTextExcerpt(matching: screen.query) ?? item.rowTitle
+                                ClipRow(item: item, title: title, selected: item.id == selectedID, calendar: screen.calendar)
                                     .id(item.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
@@ -235,7 +236,22 @@ struct ClipboardView: View {
                 }
             }
         case .image:
-            ClipImagePreview(id: item.id, url: screen.store.imageURL(for: item))
+            VStack(spacing: Theme.clipImageTextGap) {
+                ClipImagePreview(id: item.id, url: screen.store.imageURL(for: item))
+                if case .found(let text) = item.imageTextState {
+                    Rectangle().fill(Theme.divider).frame(height: 1)
+                    ClipTextPreview(screen: screen, id: item.id, text: text, monospaced: false)
+                        .frame(height: Theme.clipImageTextHeight)
+                } else if let note = screen.imageTextNote(for: item) {
+                    Text(note)
+                        .font(.system(size: Theme.captionFontSize))
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            .task(id: item.id) {
+                screen.requestImageText(for: item)
+            }
         }
     }
 }
@@ -262,6 +278,7 @@ private struct ClipTextPreview: NSViewRepresentable {
 /// One 40pt clip row: kind tile (or a colour swatch), title and copy time.
 private struct ClipRow: View {
     let item: ClipItem
+    let title: String
     let selected: Bool
     let calendar: Calendar
 
@@ -274,7 +291,7 @@ private struct ClipRow: View {
             } else {
                 IconTile(icon: .symbol(name: item.kind.symbol, tintHex: item.kind.tintHex))
             }
-            Text(item.rowTitle)
+            Text(title)
                 .font(.system(size: Theme.rowTitleFontSize, weight: .medium))
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)

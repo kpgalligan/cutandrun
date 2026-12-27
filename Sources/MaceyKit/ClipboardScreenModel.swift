@@ -41,12 +41,15 @@ public final class ClipboardScreenModel: ScreenModel {
     @ObservationIgnored private let pasteSettings: PasteSettings
     @ObservationIgnored private let open: @MainActor ([URL]) -> Void
     @ObservationIgnored private let dismiss: @MainActor () -> Void
+    @ObservationIgnored private let readImageText: @MainActor (String) -> Void
     @ObservationIgnored let calendar: Calendar
     @ObservationIgnored let now: @MainActor () -> Date
 
     private var storedQuery: String
     public private(set) var filter: ClipFilter = .all
     private var selectedID: UUID?
+    /// The clip `selectedItem` last returned.
+    @ObservationIgnored private var shownID: UUID?
     /// What the last Open of the clip `id` said. `confirms` when the next Open goes ahead.
     private var openAttempt: (id: UUID, notice: String, confirms: Bool)?
     /// Set by the preview that is on screen; gets -1 for Page Up and 1 for Page Down.
@@ -74,6 +77,7 @@ public final class ClipboardScreenModel: ScreenModel {
         pasteSettings: PasteSettings,
         open: @escaping @MainActor ([URL]) -> Void,
         dismiss: @escaping @MainActor () -> Void,
+        readImageText: @escaping @MainActor (String) -> Void,
         calendar: Calendar = .current,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
@@ -84,6 +88,7 @@ public final class ClipboardScreenModel: ScreenModel {
         self.pasteSettings = pasteSettings
         self.open = open
         self.dismiss = dismiss
+        self.readImageText = readImageText
         self.calendar = calendar
         self.now = now
         self.target = frontApps.current
@@ -122,21 +127,54 @@ public final class ClipboardScreenModel: ScreenModel {
         return openAttempt.notice
     }
 
+    /// Says that a search cannot find the images whose text is not read yet.
+    public var unreadNotice: String? {
+        guard store.isEnabled, filter == .all || filter == .images,
+              !storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let count = store.unreadImageFiles.count
+        guard count > 0 else { return nil }
+        let images = count == 1 ? "1 image" : "\(count) images"
+        return "The text in \(images) is not read yet, so search cannot find it. Older images are read while on power."
+    }
+
     public var notice: String? {
-        openNotice ?? accessNotice
+        if let openNotice { return openNotice }
+        guard clipboard.accessState == .allowed else { return accessNotice }
+        return unreadNotice ?? accessNotice
+    }
+
+    /// What the preview says about the text of an image that has none to show.
+    public func imageTextNote(for item: ClipItem) -> String? {
+        guard store.readsImageText else { return nil }
+        switch item.imageTextState {
+        case .notRead: return "Reading text…"
+        case .noText: return "No text found in this image"
+        case .unreadable: return "Cut and Run could not read the text in this image"
+        case .found, nil: return nil
+        }
+    }
+
+    /// Asks for the text of the image being shown when it was not read yet.
+    public func requestImageText(for item: ClipItem) {
+        guard store.isEnabled, store.readsImageText, item.imageTextState == .notRead, let file = item.imageFile
+        else { return }
+        readImageText(file)
     }
 
     public var sections: [ClipSection] {
         lists.sections
     }
 
-    /// The selected item, or the first one when the selected item is gone.
+    /// The selected item. When it is gone, the item returned last time, so that a clip listed above it
+    /// does not take its place, or else the first one.
     public var selectedItem: ClipItem? {
         let items = flatItems
-        if let selectedID, let item = items.first(where: { $0.id == selectedID }) {
-            return item
+        func listed(_ id: UUID?) -> ClipItem? {
+            id.flatMap { id in items.first { $0.id == id } }
         }
-        return items.first
+        let item = listed(selectedID) ?? listed(shownID) ?? items.first
+        shownID = item?.id
+        return item
     }
 
     public var selectedResult: SearchResult? {
@@ -162,6 +200,9 @@ public final class ClipboardScreenModel: ScreenModel {
                 : verbActions(paste: "Paste", copy: "Copy to Clipboard") + plainActions
         } else {
             actions = verbActions(paste: "Paste", copy: "Copy to Clipboard")
+        }
+        if Self.hasImageText(item) {
+            actions += imageTextActions
         }
         actions.append(pinAction(item))
         if let open = openAction(item) {
@@ -206,11 +247,14 @@ public final class ClipboardScreenModel: ScreenModel {
         !shortcuts.contains(where: \.showsHint)
     }
 
-    /// Shift Return uses plain text; the others are only labelled in the action list. Empty while history
-    /// is off, when `selectedItem` can still be a clip.
+    /// Shift Return uses plain text and Cmd T copies the text of an image; the others are only labelled in
+    /// the action list. Empty while history is off, when `selectedItem` can still be a clip.
     public var shortcuts: [ScreenShortcut] {
         guard store.isEnabled, let item = selectedItem else { return [] }
         var shortcuts: [ScreenShortcut] = []
+        if Self.hasImageText(item), let copy = imageTextActions.first(where: { $0.id == ClipboardCommand.copyPlain }) {
+            shortcuts.append(ScreenShortcut(key: "t", title: "Copy Text", action: copy, showsHint: true))
+        }
         if Self.isText(item), let action = plainActions.first {
             let title = action.id == ClipboardCommand.pastePlain ? "Paste Plain Text" : "Copy Plain Text"
             let differsFromReturn = item.hasFormatting && !pasteSettings.plainText
@@ -317,6 +361,16 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private static func isText(_ item: ClipItem) -> Bool {
         item.kind != .image && item.kind != .file
+    }
+
+    private static func hasImageText(_ item: ClipItem) -> Bool {
+        if case .found = item.imageTextState { return true }
+        return false
+    }
+
+    /// Paste and copy the text read in an image, in Return's order.
+    private var imageTextActions: [ResultAction] {
+        verbActions(paste: "Paste Text", copy: "Copy Text", plainText: true)
     }
 
     private var plainActions: [ResultAction] {
@@ -448,6 +502,7 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private func selectFirst() {
         openAttempt = nil
+        shownID = nil
         selectedID = flatItems.first?.id
     }
 

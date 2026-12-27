@@ -111,6 +111,9 @@ public enum Theme {
     public static let clipMonoFontSize: CGFloat = 13
     public static let clipColorHexFontSize: CGFloat = 22
     public static let clipRGBFontSize: CGFloat = 13
+    /// Three lines of the text read in an image, and the space above and below its divider.
+    public static let clipImageTextHeight: CGFloat = 69
+    public static let clipImageTextGap: CGFloat = 8
     public static let clipDetailRowHeight: CGFloat = 32
     public static let clipDetailFontSize: CGFloat = 13
 

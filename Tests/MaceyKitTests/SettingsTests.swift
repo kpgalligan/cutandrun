@@ -936,6 +936,52 @@ struct SettingsModelTests {
         #expect(model.clipboardUsage == ClipboardUsage(totalBytes: history + image, imageBytes: image))
     }
 
+    @Test func imageTextToggleRemovesTheTextAndCounts() throws {
+        #expect(model.clipboardImageText)
+        #expect(model.clipboardImageTextCounts == (0, 0))
+        clipboardStore.isEnabled = true
+        clipboardStore.setImageLimit(.fiveGB)
+        clipboardStore.record(.text("hello"), source: nil, at: SnippetFixture.now)
+        recordImages(0..<4)
+        #expect(model.clipboardImageTextCounts == (0, 4))
+        let files = clipboardStore.unreadImageFiles
+        for (file, text) in zip(files, ["zanzibar", "", nil]) {
+            clipboardStore.setImageText(text, forImageFile: file)
+        }
+        #expect(model.clipboardImageTextCounts == (3, 4))
+
+        model.clipboardImageText = false
+        #expect(!model.clipboardImageText && model.clipboardImageTextCounts == (0, 4))
+        let saved = try String(contentsOf: clips.directory.appendingPathComponent("history.json"), encoding: .utf8)
+        #expect(!saved.contains("zanzibar"))
+        #expect(!ClipboardStore(directory: clips.directory, defaults: clips.defaults).readsImageText)
+        model.clipboardImageText = true
+        #expect(ClipboardStore(directory: clips.directory, defaults: clips.defaults).readsImageText)
+    }
+
+    @Test func imageTextToggleStaysOnAndSaysWhyWhenTheTextCannotBeRemoved() throws {
+        clipboardStore.isEnabled = true
+        recordImages(0..<1)
+        clipboardStore.setImageText("zanzibar", forImageFile: try #require(clipboardStore.unreadImageFiles.first))
+        let file = clips.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        #expect(model.clipboardImageTextNotice == nil)
+
+        model.clipboardImageText = false
+        #expect(model.clipboardImageText && model.clipboardImageTextNotice != nil)
+        #expect(model.clipboardImageTextCounts == (1, 1))
+        model.reload()
+        #expect(model.clipboardImageTextNotice == nil)
+
+        model.clipboardImageText = false
+        #expect(model.clipboardImageText && model.clipboardImageTextNotice != nil)
+        try FileManager.default.removeItem(at: file)
+        model.clipboardImageText = false
+        #expect(!model.clipboardImageText && model.clipboardImageTextNotice == nil)
+        #expect(model.clipboardImageTextCounts == (0, 1))
+    }
+
     @Test func importReviewRechecksLiveLibraryAndPreservesDraft() throws {
         let url = clips.directory.appendingPathComponent("import.json")
         try FileManager.default.createDirectory(at: clips.directory, withIntermediateDirectories: true)

@@ -317,6 +317,26 @@ public final class SettingsModel {
         clipboardStore.imageLimit
     }
 
+    /// Stays on, with `clipboardImageTextNotice` set, when turning it off could not remove the text.
+    public var clipboardImageText: Bool {
+        get { clipboardStore.readsImageText }
+        set {
+            clipboardImageTextNotice = nil
+            clipboardStore.readsImageText = newValue
+            if clipboardStore.readsImageText != newValue {
+                clipboardImageTextNotice = "The clipboard history could not be saved, so the text already read was not removed and this stays on. Try again."
+            }
+        }
+    }
+
+    public private(set) var clipboardImageTextNotice: String?
+
+    /// Image clips whose text was read, or that could not be read, and all image clips.
+    public var clipboardImageTextCounts: (read: Int, total: Int) {
+        let states = clipboardStore.history.items.compactMap(\.imageTextState)
+        return (states.filter { $0 != .notRead }.count, states.count)
+    }
+
     public private(set) var pendingClipboardChange: PendingClipboardChange?
 
     /// Applies `limit`, or asks first through `pendingClipboardChange` when it would remove clips.
@@ -497,6 +517,7 @@ public final class SettingsModel {
     public func reload() {
         loginStatus = loginItem?.status ?? .unknown
         loginNotice = nil
+        clipboardImageTextNotice = nil
         hasAPIKey = keys.load() != nil
         accessibilityGranted = permission.isGranted
         systemBindings = systemShortcuts.enabledShortcuts()

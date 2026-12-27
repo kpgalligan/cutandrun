@@ -106,6 +106,15 @@ struct SettingsView: View {
                         Button("Remove") { model.setExcluded(false, bundleID: id) }
                     }
                 }
+                Toggle("Read text in images", isOn: $model.clipboardImageText)
+                if let notice = model.clipboardImageTextNotice { caption(notice) }
+                caption("Cut and Run reads the text in copied images on this Mac, so you can search for it and copy it. Nothing is sent anywhere. New copies are read at once, older images only while this Mac is on power. Turning this off removes the text already read.")
+                if model.clipboardImageText {
+                    let counts = model.clipboardImageTextCounts
+                    LabeledContent("Images read") {
+                        Text("\(counts.read) of \(counts.total)")
+                    }
+                }
             }
             if let scripts = model.scripts {
                 Section("Script Commands") {
