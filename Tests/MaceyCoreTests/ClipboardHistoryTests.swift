@@ -216,6 +216,88 @@ struct ClipboardHistoryTests {
         #expect(decoded == history)
     }
 
+    // MARK: Formatting
+
+    /// A history file as written before formatting was kept.
+    private static let oldFile = #"""
+    {"items":[
+        {"id":"00000000-0000-0000-0000-000000000001","kind":"text","text":"pinned note","sourceApp":"Notes","copiedAt":821692800,"pinned":true},
+        {"id":"00000000-0000-0000-0000-000000000002","kind":"text","text":"hello","sourceApp":"Safari","copiedAt":821692799.5,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000003","kind":"code","text":"let x = 1;\nlet y = 2;","sourceApp":"Xcode","copiedAt":821692798,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000004","kind":"link","text":"https:\/\/a.example","copiedAt":821692797,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000005","kind":"color","text":"#E8A33D","copiedAt":821692796,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000006","kind":"file","text":"\/tmp\/a\n\/tmp\/b","sourceApp":"Finder","copiedAt":821692795,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000007","kind":"image","text":"","imageFile":"x.png","pixelWidth":3,"pixelHeight":2,"copiedAt":821692794,"pinned":false}
+    ]}
+    """#
+
+    @Test func oldFileDecodes() throws {
+        let items = try JSONDecoder().decode(ClipboardHistory.self, from: Data(Self.oldFile.utf8)).items
+        func id(_ index: Int) throws -> UUID {
+            try #require(UUID(uuidString: "00000000-0000-0000-0000-00000000000\(index)"))
+        }
+        let expected = [
+            ClipItem(id: try id(1), kind: .text, text: "pinned note", sourceApp: "Notes", copiedAt: now, pinned: true),
+            ClipItem(id: try id(2), kind: .text, text: "hello", sourceApp: "Safari", copiedAt: now - 0.5),
+            ClipItem(id: try id(3), kind: .code, text: "let x = 1;\nlet y = 2;", sourceApp: "Xcode", copiedAt: now - 2),
+            ClipItem(id: try id(4), kind: .link, text: "https://a.example", copiedAt: now - 3),
+            ClipItem(id: try id(5), kind: .color, text: "#E8A33D", copiedAt: now - 4),
+            ClipItem(id: try id(6), kind: .file, text: "/tmp/a\n/tmp/b", sourceApp: "Finder", copiedAt: now - 5),
+            ClipItem(
+                id: try id(7), kind: .image, text: "", imageFile: "x.png", pixelWidth: 3, pixelHeight: 2,
+                copiedAt: now - 6
+            ),
+        ]
+        #expect(items == expected)
+        #expect(items.allSatisfy { $0.rtfFile == nil && $0.htmlFile == nil && !$0.hasFormatting })
+    }
+
+    @Test func formatKeysAreWrittenOnlyWhenSet() throws {
+        let plain = String(decoding: try JSONEncoder().encode(text("a", at: now)), as: UTF8.self)
+        #expect(!plain.contains("rtfFile") && !plain.contains("htmlFile"))
+        let item = formatted("a", rtf: "1.rtf", html: "1.html", at: now)
+        let data = try JSONEncoder().encode(item)
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(json.contains(#""rtfFile":"1.rtf""#) && json.contains(#""htmlFile":"1.html""#))
+        #expect(try JSONDecoder().decode(ClipItem.self, from: data) == item)
+    }
+
+    private func formatted(_ text: String, rtf: String?, html: String?, at date: Date) -> ClipItem {
+        ClipItem(kind: .text, text: text, rtfFile: rtf, htmlFile: html, copiedAt: date)
+    }
+
+    @Test func mergeTakesTheNewCopysFormatting() {
+        let cases: [(old: (String?, String?), new: (String?, String?))] = [
+            (("1.rtf", "1.html"), (nil, nil)),
+            ((nil, nil), ("2.rtf", "2.html")),
+            (("1.rtf", "1.html"), ("2.rtf", "2.html")),
+            (("1.rtf", "1.html"), (nil, "2.html")),
+        ]
+        for (old, new) in cases {
+            var history = ClipboardHistory()
+            let first = formatted("a", rtf: old.0, html: old.1, at: now - 100)
+            history.insert(first)
+            history.setPinned(true, id: first.id)
+            history.insert(formatted("a", rtf: new.0, html: new.1, at: now))
+            #expect(history.items.count == 1)
+            #expect(history.items[0].rtfFile == new.0)
+            #expect(history.items[0].htmlFile == new.1)
+            #expect(history.items[0].id == first.id)
+            #expect(history.items[0].pinned)
+            #expect(history.items[0].copiedAt == now)
+        }
+    }
+
+    @Test func formattingDetailRow() {
+        func row(_ rtf: String?, _ html: String?) -> ClipDetail? {
+            formatted("a", rtf: rtf, html: html, at: now).details(now: now, calendar: calendar).last
+        }
+        #expect(row("1.rtf", nil) == ClipDetail(label: "Formatting", value: "Rich text"))
+        #expect(row(nil, "1.html") == ClipDetail(label: "Formatting", value: "HTML"))
+        #expect(row("1.rtf", "1.html") == ClipDetail(label: "Formatting", value: "Rich text, HTML"))
+        #expect(row(nil, nil)?.label == "Characters")
+    }
+
     // MARK: Catalog
 
     private func sections(_ content: RootContent) -> [ResultSection] {

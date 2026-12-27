@@ -26,6 +26,26 @@ struct PasteAccessTests {
         }
     }
 
+    @Observable
+    final class PlainSource: ScreenModel, PasteSource {
+        let title = "Source"
+        let placeholder = ""
+        var query = ""
+        var selectedResult: SearchResult? { nil }
+        let target: FrontApp? = FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 42)
+        private(set) var copies: [Bool] = []
+
+        func moveSelection(by delta: Int) {}
+
+        func copySelection() {
+            copySelection(plainText: false)
+        }
+
+        func copySelection(plainText: Bool) {
+            copies.append(plainText)
+        }
+    }
+
     let safari = FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 42)
     let defaults = UserDefaults(suiteName: "MaceyPasteTests-\(UUID().uuidString)")!
     let permission = FakePermission(granted: false)
@@ -53,6 +73,15 @@ struct PasteAccessTests {
         #expect(PasteSettings(defaults: defaults).copyInstead)
         settings.copyInstead = false
         #expect(!PasteSettings(defaults: defaults).copyInstead)
+    }
+
+    @Test func plainTextIsOffByDefaultAndPersists() {
+        #expect(!settings.plainText)
+        settings.plainText = true
+        #expect(PasteSettings(defaults: defaults).plainText)
+        #expect(!PasteSettings(defaults: defaults).copyInstead)
+        settings.plainText = false
+        #expect(!PasteSettings(defaults: defaults).plainText)
     }
 
     @Test func oldAskedFlagHasNoEffect() {
@@ -108,6 +137,17 @@ struct PasteAccessTests {
         #expect(settings.copyInstead)
         #expect(source.copies == 1)
         #expect(permission.requests == 0 && permission.settingsOpens == 0 && cancels.count == 0)
+    }
+
+    @Test func useCopyPassesPlainTextToTheSource() throws {
+        let source = PlainSource()
+        try #require(make(source)).perform(command: PasteAccessCommand.useCopy)
+        let plain = PasteAccessScreenModel.make(
+            source: source, permission: permission, settings: settings, plainText: true
+        ) {}
+        try #require(plain).perform(command: PasteAccessCommand.useCopy)
+        #expect(source.copies == [false, true])
+        #expect(!settings.plainText)
     }
 
     @Test func cancelOnlyCallsTheClosure() throws {

@@ -45,6 +45,7 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Because the panel is non-activating, paste, snippet and layout actions target `FrontAppTracker.current`, the last active app other than Cut and Run.
 - Cut and Run must ignore its own side effects: pasteboard writes carry `SystemClipboard.ownWriteType` so clipboard history skips them, and posted key events carry `SystemPaster.syntheticEventTag` so `SnippetExpander` treats them as word boundaries. Any new pasteboard write or synthetic event needs the same marker.
 - Copies marked concealed, transient or auto-generated are never recorded.
+- RTF and HTML copied beside text are opaque bytes: store and write them back unchanged, and never pass them to `NSAttributedString`, WebKit or any other parser. Previews show the plain text.
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
@@ -59,7 +60,7 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 
 ### Persistence
 
-JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus images, snippets, saved window layouts); toggles, hotkeys and the chosen model in `UserDefaults`.
+JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus `Images/` and the copied RTF and HTML in `Formats/`, snippets, saved window layouts); toggles, hotkeys and the chosen model in `UserDefaults`.
 
 ## Tests
 

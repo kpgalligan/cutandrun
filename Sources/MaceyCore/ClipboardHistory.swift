@@ -81,15 +81,18 @@ public enum ClipFilter: String, Hashable, CaseIterable, Sendable {
     }
 }
 
-/// What one copy put on the pasteboard: plain text, file paths, or one image as PNG.
+/// What one copy put on the pasteboard: text, file paths, or one image as PNG.
 public enum ClipPayload: Hashable, Sendable {
     case text(String)
+    /// Text with the RTF and/or HTML bytes copied beside it; at least one is non-nil and non-empty.
+    case formattedText(String, rtf: Data?, html: Data?)
     case files([String])
     case image(png: Data, width: Int, height: Int)
 }
 
 /// One recorded copy. `text` holds the string for text, code, link and colour, the paths joined
 /// by newlines for files, and is empty for images; `imageFile` is `<sha256>.png` for images.
+/// `rtfFile` and `htmlFile` are `<sha256>.rtf` and `<sha256>.html` for text copied with formatting.
 public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public var kind: ClipKind
@@ -97,6 +100,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public var imageFile: String?
     public var pixelWidth: Int?
     public var pixelHeight: Int?
+    public var rtfFile: String?
+    public var htmlFile: String?
     public var sourceApp: String?
     public var copiedAt: Date
     public var pinned: Bool
@@ -108,6 +113,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         imageFile: String? = nil,
         pixelWidth: Int? = nil,
         pixelHeight: Int? = nil,
+        rtfFile: String? = nil,
+        htmlFile: String? = nil,
         sourceApp: String? = nil,
         copiedAt: Date,
         pinned: Bool = false
@@ -118,6 +125,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         self.imageFile = imageFile
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.rtfFile = rtfFile
+        self.htmlFile = htmlFile
         self.sourceApp = sourceApp
         self.copiedAt = copiedAt
         self.pinned = pinned
@@ -151,6 +160,10 @@ extension ClipItem {
         guard kind != .image, kind != .file,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return text
+    }
+
+    public var hasFormatting: Bool {
+        rtfFile != nil || htmlFile != nil
     }
 
     /// Two items with the same key are the same copy.
@@ -215,6 +228,10 @@ extension ClipItem {
             details.append(ClipDetail(label: "Items", value: String(filePaths.count)))
         default:
             details.append(ClipDetail(label: "Characters", value: String(text.count)))
+        }
+        if hasFormatting {
+            let formats = [rtfFile.map { _ in "Rich text" }, htmlFile.map { _ in "HTML" }].compactMap { $0 }
+            details.append(ClipDetail(label: "Formatting", value: formats.joined(separator: ", ")))
         }
         return details
     }
@@ -332,7 +349,8 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         items = []
     }
 
-    /// Puts `item` first, merging it with an earlier copy of the same content.
+    /// Puts `item` first, merging it with an earlier copy of the same content. The merged item keeps
+    /// only the earlier id and pin, so formatting the new copy lacks is gone.
     /// Returns the unpinned items dropped to stay within the limit.
     @discardableResult
     public mutating func insert(_ item: ClipItem) -> [ClipItem] {
@@ -346,6 +364,8 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 imageFile: item.imageFile,
                 pixelWidth: item.pixelWidth,
                 pixelHeight: item.pixelHeight,
+                rtfFile: item.rtfFile,
+                htmlFile: item.htmlFile,
                 sourceApp: item.sourceApp,
                 copiedAt: item.copiedAt,
                 pinned: existing.pinned

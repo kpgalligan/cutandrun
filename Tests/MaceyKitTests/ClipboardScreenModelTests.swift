@@ -59,7 +59,8 @@ struct ClipboardScreenModelTests {
             }
             if screen == .pasteAccess {
                 return PasteAccessScreenModel.make(
-                    source: launcher?.top, permission: permission, settings: pasteSettings
+                    source: launcher?.top, permission: permission, settings: pasteSettings,
+                    plainText: query == PasteAccessScreenModel.plainTextQuery
                 ) {
                     launcher?.pop()
                 }
@@ -438,6 +439,180 @@ struct ClipboardScreenModelTests {
             model.push(.snippetEditor, query: route)
             #expect(model.top === screen)
         }
+    }
+
+    // MARK: Formatting
+
+    private let html = Data("<b>hello</b>".utf8)
+    private var formatted: ClipPayload { .formattedText("hello", rtf: nil, html: html) }
+    private let tail = ["pin", "create-snippet", "delete", "clear", "turn-off"]
+
+    private func recordFormatted() {
+        store.isEnabled = true
+        store.record(formatted, source: safari, at: now - 60)
+    }
+
+    /// The leading action ids and titles, without the pin and later actions.
+    private func leading(_ screen: ClipboardScreenModel) -> [String] {
+        (screen.selectedResult?.actions ?? []).prefix { $0.id != "pin" }.map { "\($0.id): \($0.title)" }
+    }
+
+    /// Performs every leading action, then Cmd Shift V, and returns what each wrote.
+    private func written(_ screen: ClipboardScreenModel) throws -> [ClipPayload] {
+        let start = clipboard.writes.count
+        let result = try #require(screen.selectedResult)
+        for action in result.actions.prefix(while: { $0.id != "pin" }) {
+            model.perform(action, on: result)
+        }
+        #expect(model.performShortcut("v", shift: true))
+        return Array(clipboard.writes.dropFirst(start))
+    }
+
+    @Test func formattedClipKeepingFormatting() throws {
+        recordFormatted()
+        let screen = try open()
+        let paste = ["paste: Paste to Safari", "copy: Copy to Clipboard"]
+        let plain = ["paste-plain: Paste as Plain Text to Safari", "copy-plain: Copy as Plain Text"]
+        #expect(leading(screen) == paste + plain)
+        #expect(screen.shortcuts.map(\.showsHint) == [true])
+        #expect(Array(actionIDs(screen).dropFirst(4)) == tail)
+        #expect(screen.shortcuts.map(\.title) == ["Paste Plain Text"])
+        #expect(try written(screen) == [formatted, formatted, .text("hello"), .text("hello"), .text("hello")])
+        #expect(paster.pasted.count == 3)
+        #expect(dismissals == 5)
+
+        pasteSettings.copyInstead = true
+        #expect(leading(screen) == paste.reversed() + plain.reversed())
+        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(try written(screen) == [formatted, formatted, .text("hello"), .text("hello"), .text("hello")])
+        #expect(paster.pasted.count == 5)
+    }
+
+    @Test func formattedClipAsPlainText() throws {
+        pasteSettings.plainText = true
+        recordFormatted()
+        let screen = try open()
+        let plain = ["paste-plain: Paste as Plain Text to Safari", "copy-plain: Copy as Plain Text"]
+        let kept = ["paste: Paste with Formatting to Safari", "copy: Copy with Formatting"]
+        #expect(leading(screen) == plain + kept)
+        // Return already pastes plain text, so the footer leaves the hint out.
+        #expect(screen.shortcuts.map(\.showsHint) == [false])
+        #expect(Array(actionIDs(screen).dropFirst(4)) == tail)
+        #expect(screen.shortcuts.map(\.title) == ["Paste Plain Text"])
+        #expect(try written(screen) == [.text("hello"), .text("hello"), formatted, formatted, .text("hello")])
+        #expect(paster.pasted.count == 3)
+
+        pasteSettings.copyInstead = true
+        #expect(leading(screen) == plain.reversed() + kept.reversed())
+        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(try written(screen) == [.text("hello"), .text("hello"), formatted, formatted, .text("hello")])
+        #expect(paster.pasted.count == 5)
+    }
+
+    @Test func formattedClipWithoutATarget() throws {
+        frontApps.current = nil
+        recordFormatted()
+        let screen = try open()
+        #expect(leading(screen) == ["copy: Copy to Clipboard", "copy-plain: Copy as Plain Text"])
+        #expect(try written(screen) == [formatted, .text("hello"), .text("hello")])
+        pasteSettings.plainText = true
+        #expect(leading(screen) == ["copy-plain: Copy as Plain Text", "copy: Copy with Formatting"])
+        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(try written(screen) == [.text("hello"), formatted, .text("hello")])
+        #expect(paster.pasted.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func unformattedClipsKeepTheirActions(plainText: Bool) throws {
+        pasteSettings.plainText = plainText
+        record(["func example() {", "https://example.com", "#123", "hello"])
+        let screen = try open()
+        for item in store.history.items {
+            screen.select(id: item.id)
+            #expect(leading(screen) == ["paste: Paste to Safari", "copy: Copy to Clipboard"])
+            #expect(screen.shortcuts.map(\.action.title) == ["Paste as Plain Text to Safari"])
+            #expect(screen.shortcuts.map(\.showsHint) == [false])
+            #expect(try written(screen) == Array(repeating: .text(item.text), count: 3))
+        }
+        store.record(.files(["/tmp/a"]), source: nil, at: now)
+        store.record(.image(png: ClipFixture.png(), width: 3, height: 2), source: nil, at: now)
+        let writes = clipboard.writes
+        for item in store.history.items.filter({ $0.kind == .file || $0.kind == .image }) {
+            screen.select(id: item.id)
+            #expect(leading(screen) == ["paste: Paste to Safari", "copy: Copy to Clipboard"])
+            #expect(screen.shortcuts.isEmpty)
+            #expect(!model.performShortcut("v", shift: true))
+        }
+        #expect(clipboard.writes == writes)
+    }
+
+    @Test func plainPasteMovesItemToTop() throws {
+        recordFormatted()
+        store.record(.text("newer"), source: safari, at: now - 30)
+        let screen = try open()
+        screen.moveSelection(by: 1)
+        #expect(model.performShortcut("v", shift: true))
+        #expect(store.history.items.map(\.text) == ["hello", "newer"])
+        #expect(store.history.items.first?.hasFormatting == true)
+    }
+
+    @Test(arguments: [false, true])
+    func blockedPasteThenUseCopy(shortcut: Bool) throws {
+        permission.isGranted = false
+        recordFormatted()
+        let screen = try open()
+        screen.perform(command: ClipboardCommand.pastePlain)
+        #expect(clipboard.writes.isEmpty)
+        if shortcut {
+            #expect(model.performShortcut("v", shift: true))
+        } else {
+            model.performPrimary()
+        }
+        #expect(model.top is PasteAccessScreenModel)
+        #expect(clipboard.writes.isEmpty)
+        model.moveSelection(by: 1)
+        model.performPrimary()
+        #expect(clipboard.writes == [shortcut ? .text("hello") : formatted])
+        #expect(paster.pasted.isEmpty)
+        #expect(pasteSettings.copyInstead && !pasteSettings.plainText)
+        #expect(dismissals == 1)
+    }
+
+    @Test func noPlainPasteWithoutAVisibleClip() throws {
+        store.isEnabled = true
+        let screen = try open()
+        #expect(screen.shortcuts.isEmpty)
+        #expect(!model.performShortcut("v", shift: true))
+
+        recordFormatted()
+        #expect(screen.shortcuts.count == 1)
+        store.isEnabled = false
+        #expect(screen.selectedItem != nil)
+        #expect(screen.shortcuts.isEmpty)
+        #expect(!model.performShortcut("v", shift: true))
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+        #expect(dismissals == 0)
+    }
+
+    @Test func commandShiftVReachesTheShortcut() throws {
+        recordFormatted()
+        _ = try open()
+        let field = LauncherTextField()
+        let model = self.model
+        field.onShortcut = { model.performShortcut($0, shift: $1) }
+        func press(_ characters: String, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
+            field.performKeyEquivalent(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                keyCode: 9
+            )))
+        }
+        #expect(try !press("v", .command))
+        #expect(try !press("V", [.command, .shift, .option]))
+        #expect(clipboard.writes.isEmpty)
+        #expect(try press("V", [.command, .shift]))
+        #expect(clipboard.writes == [.text("hello")])
+        #expect(paster.pasted == [safari])
     }
 
     // MARK: Pin, delete, clear

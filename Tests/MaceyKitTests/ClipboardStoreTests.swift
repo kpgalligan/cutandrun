@@ -78,6 +78,15 @@ struct ClipFixture {
         directory.appendingPathComponent("Images", isDirectory: true)
     }
 
+    var formatsDirectory: URL {
+        directory.appendingPathComponent("Formats", isDirectory: true)
+    }
+
+    /// The names in `Formats/`, sorted; empty when it does not exist.
+    var formatFiles: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: formatsDirectory.path)) ?? []).sorted()
+    }
+
     static func png(width: Int = 3, height: Int = 2) -> Data {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -419,7 +428,352 @@ struct ClipboardStoreTests {
         #expect(store.history.items.isEmpty)
     }
 
+    // MARK: Formatting
+
+    private let rtf = Data(#"{\rtf1\ansi {\b hello}}"#.utf8)
+    private let html = Data("<b>hello</b>".utf8)
+
+    private var rtfName: String { ClipFixture.sha(rtf) + ".rtf" }
+    private var htmlName: String { ClipFixture.sha(html) + ".html" }
+
+    private func enabledStore() -> ClipboardStore {
+        let store = makeStore()
+        store.isEnabled = true
+        return store
+    }
+
+    /// A history file as written before formatting was kept.
+    private static let oldFile = #"""
+    {"items":[
+        {"id":"00000000-0000-0000-0000-000000000001","kind":"text","text":"pinned note","sourceApp":"Notes","copiedAt":821692800,"pinned":true},
+        {"id":"00000000-0000-0000-0000-000000000002","kind":"text","text":"hello","sourceApp":"Safari","copiedAt":821692799.5,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000003","kind":"code","text":"let x = 1;\nlet y = 2;","sourceApp":"Xcode","copiedAt":821692798,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000004","kind":"link","text":"https:\/\/a.example","copiedAt":821692797,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000005","kind":"color","text":"#E8A33D","copiedAt":821692796,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000006","kind":"file","text":"\/tmp\/a\n\/tmp\/b","sourceApp":"Finder","copiedAt":821692795,"pinned":false},
+        {"id":"00000000-0000-0000-0000-000000000007","kind":"image","text":"","imageFile":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png","pixelWidth":3,"pixelHeight":2,"copiedAt":821692794,"pinned":false}
+    ]}
+    """#
+
+    @Test func oldFileLoadsAndSurvivesARewrite() throws {
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try Data(Self.oldFile.utf8).write(to: fixture.directory.appendingPathComponent("history.json"))
+        let store = enabledStore()
+        let old = store.history.items
+        #expect(old.map(\.kind) == [.text, .text, .code, .link, .color, .file, .image])
+        #expect(old.first?.pinned == true)
+        #expect(store.payload(for: old[1]) == .text("hello"))
+
+        store.record(.formattedText("new", rtf: rtf, html: html), source: safari, at: now + 1)
+
+        let reloaded = makeStore()
+        #expect(reloaded.history == store.history)
+        #expect(Array(reloaded.history.items.dropFirst()) == old)
+        #expect(reloaded.history.items.first?.hasFormatting == true)
+    }
+
+    @Test func formattedTextReloadsWithItsBytes() throws {
+        let store = enabledStore()
+        let payload = ClipPayload.formattedText("hello", rtf: rtf, html: html)
+        store.record(payload, source: safari, at: now)
+
+        let reloaded = makeStore()
+        let item = try #require(reloaded.history.items.first)
+        #expect(item.kind == .text && item.text == "hello" && item.sourceApp == "Safari")
+        #expect(item.rtfFile == rtfName && item.htmlFile == htmlName)
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted())
+        #expect(reloaded.payload(for: item) == payload)
+        #expect(reloaded.payload(for: item, plainText: true) == .text("hello"))
+
+        try FileManager.default.removeItem(at: fixture.formatsDirectory.appendingPathComponent(rtfName))
+        #expect(reloaded.payload(for: item) == .formattedText("hello", rtf: nil, html: html))
+        try FileManager.default.removeItem(at: fixture.formatsDirectory.appendingPathComponent(htmlName))
+        #expect(reloaded.payload(for: item) == .text("hello"))
+    }
+
+    @Test func formattedTextKeepsTheTextGuards() {
+        let store = makeStore()
+        store.record(.formattedText("off", rtf: rtf, html: html), source: safari, at: now)
+        store.isEnabled = true
+        store.setExcluded(true, bundleID: "com.apple.Safari")
+        store.record(.formattedText("excluded", rtf: rtf, html: html), source: safari, at: now)
+        let long = String(repeating: "x", count: ClipboardHistory.maxTextLength + 1)
+        for text in [" \n\t ", long] {
+            store.record(.formattedText(text, rtf: rtf, html: html), source: nil, at: now)
+        }
+        #expect(store.history.items.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: fixture.formatsDirectory.path))
+    }
+
+    @Test func unusableFormatsAreDroppedOnTheirOwn() throws {
+        let store = enabledStore()
+        let largest = Data(repeating: 65, count: ClipboardStore.maxFormatBytes)
+        let oversized = largest + Data([65])
+        store.record(.formattedText("one", rtf: oversized, html: html), source: nil, at: now)
+        #expect(store.history.items.first?.rtfFile == nil)
+        #expect(store.history.items.first?.htmlFile == htmlName)
+        store.record(.formattedText("two", rtf: largest, html: Data()), source: nil, at: now)
+        #expect(store.history.items.first?.rtfFile == ClipFixture.sha(largest) + ".rtf")
+        #expect(store.history.items.first?.htmlFile == nil)
+        store.record(.formattedText("three", rtf: oversized, html: oversized), source: nil, at: now)
+        let plain = try #require(store.history.items.first)
+        #expect(plain.text == "three" && !plain.hasFormatting)
+        #expect(store.payload(for: plain) == .text("three"))
+    }
+
+    @Test func unwritableFormatsKeepTheText() throws {
+        let files = FileManager.default
+        try files.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try Data("not a folder".utf8).write(to: fixture.formatsDirectory)
+        let store = enabledStore()
+        store.record(.formattedText("one", rtf: rtf, html: html), source: nil, at: now)
+        #expect(store.history.items.map(\.text) == ["one"])
+        #expect(store.history.items.first?.hasFormatting == false)
+
+        try files.removeItem(at: fixture.formatsDirectory)
+        let blocked = fixture.formatsDirectory.appendingPathComponent(rtfName)
+        try files.createDirectory(at: blocked, withIntermediateDirectories: true)
+        store.record(.formattedText("two", rtf: rtf, html: html), source: nil, at: now)
+        let item = try #require(store.history.items.first)
+        #expect(item.text == "two" && item.rtfFile == nil && item.htmlFile == htmlName)
+        #expect(files.fileExists(atPath: blocked.path))
+    }
+
+    @Test func refusesSymlinkedFormatsDirectoryAndTarget() throws {
+        let files = FileManager.default
+        let store = enabledStore()
+        let outside = fixture.directory.appendingPathComponent("outside")
+        try files.createDirectory(at: outside, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: fixture.formatsDirectory, withDestinationURL: outside)
+        store.record(.formattedText("hello", rtf: rtf, html: nil), source: nil, at: now)
+        #expect(try files.contentsOfDirectory(atPath: outside.path).isEmpty)
+        #expect(store.history.items.first?.hasFormatting == false)
+
+        let target = outside.appendingPathComponent(rtfName)
+        let linked = ClipItem(kind: .text, text: "hello", rtfFile: rtfName, copiedAt: now)
+        try rtf.write(to: target)
+        #expect(store.payload(for: linked) == .text("hello"))
+        _ = makeStore()
+        #expect(files.fileExists(atPath: target.path))
+
+        try files.removeItem(at: fixture.formatsDirectory)
+        try files.createDirectory(at: fixture.formatsDirectory, withIntermediateDirectories: false)
+        let link = fixture.formatsDirectory.appendingPathComponent(rtfName)
+        try files.createSymbolicLink(at: link, withDestinationURL: target)
+        store.record(.formattedText("hello", rtf: rtf, html: nil), source: nil, at: now)
+        #expect(store.history.items.first?.hasFormatting == false)
+        #expect(store.payload(for: linked) == .text("hello"))
+        #expect(try Data(contentsOf: target) == rtf)
+    }
+
+    @Test func unsafeFormatNamesAreNotRead() throws {
+        let store = enabledStore()
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        try rtf.write(to: fixture.directory.appendingPathComponent(rtfName))
+        try rtf.write(to: fixture.formatsDirectory.appendingPathComponent("bad.rtf"))
+        for name in ["", "bad.rtf", "../" + rtfName, htmlName, rtfName.uppercased()] {
+            let item = ClipItem(kind: .text, text: "hello", rtfFile: name, copiedAt: now)
+            #expect(store.payload(for: item) == .text("hello"))
+        }
+        let swapped = ClipItem(kind: .text, text: "hello", htmlFile: rtfName, copiedAt: now)
+        #expect(store.payload(for: swapped) == .text("hello"))
+    }
+
+    @Test func formatFilesGoWithTheirLastClip() throws {
+        let store = enabledStore()
+        store.record(.formattedText("one", rtf: rtf, html: html), source: nil, at: now)
+        store.record(.formattedText("two", rtf: rtf, html: nil), source: nil, at: now)
+        let two = try #require(store.history.items.first)
+        let one = try #require(store.history.items.last)
+        store.remove(id: one.id)
+        #expect(fixture.formatFiles == [rtfName])
+        store.remove(id: two.id)
+        #expect(fixture.formatFiles.isEmpty)
+
+        store.record(.formattedText("one", rtf: rtf, html: html), source: nil, at: now)
+        store.clearUnpinned()
+        #expect(fixture.formatFiles.isEmpty)
+    }
+
+    @Test func expiryAndEvictionDeleteFormatFiles() {
+        let store = enabledStore()
+        store.record(.formattedText("old", rtf: rtf, html: html), source: nil, at: now - 86_400)
+        #expect(fixture.formatFiles.count == 2)
+        store.retention = .oneDay
+        #expect(store.history.items.isEmpty)
+        #expect(fixture.formatFiles.isEmpty)
+
+        store.record(.formattedText("first", rtf: rtf, html: html), source: nil, at: now)
+        for index in 1..<ClipboardHistory.unpinnedLimit {
+            store.record(.text("item \(index)"), source: nil, at: now)
+        }
+        #expect(fixture.formatFiles.count == 2)
+        store.record(.text("last"), source: nil, at: now)
+        #expect(!store.history.items.contains { $0.text == "first" })
+        #expect(fixture.formatFiles.isEmpty)
+    }
+
+    @Test func mergeDeletesTheFormatsItReplaces() throws {
+        let store = enabledStore()
+        let formatted = ClipPayload.formattedText("hello", rtf: rtf, html: html)
+        let other = Data("<i>hello</i>".utf8)
+        store.record(formatted, source: nil, at: now)
+        store.record(.formattedText("hello", rtf: nil, html: other), source: nil, at: now + 1)
+        #expect(fixture.formatFiles == [ClipFixture.sha(other) + ".html"])
+
+        store.record(formatted, source: nil, at: now + 2)
+        store.record(.text("hello"), source: nil, at: now + 3)
+        #expect(fixture.formatFiles.isEmpty)
+        #expect(store.payload(for: try #require(store.history.items.first)) == .text("hello"))
+
+        store.record(formatted, source: nil, at: now + 4)
+        let oversized = Data(repeating: 65, count: ClipboardStore.maxFormatBytes + 1)
+        store.record(.formattedText("hello", rtf: nil, html: oversized), source: nil, at: now + 5)
+        #expect(fixture.formatFiles.isEmpty)
+        #expect(store.history.items.count == 1)
+        #expect(store.history.items.first?.hasFormatting == false)
+    }
+
+    @Test func failedCommitRollsBackOnlyNewFormats() throws {
+        let files = FileManager.default
+        let store = enabledStore()
+        store.record(.formattedText("one", rtf: rtf, html: nil), source: nil, at: now)
+        let before = store.history
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try files.removeItem(at: file)
+        try files.createDirectory(at: file, withIntermediateDirectories: false)
+
+        store.record(.formattedText("two", rtf: rtf, html: html), source: nil, at: now)
+        #expect(store.history == before)
+        #expect(fixture.formatFiles == [rtfName])
+
+        store.remove(id: try #require(before.items.first?.id))
+        #expect(store.history == before)
+        #expect(fixture.formatFiles == [rtfName])
+
+        // A file that was already there is not this change's to delete.
+        try html.write(to: fixture.formatsDirectory.appendingPathComponent(htmlName))
+        store.record(.formattedText("two", rtf: nil, html: html), source: nil, at: now)
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted())
+    }
+
+    @Test func launchSweepDeletesOnlyUnusedFormatFiles() throws {
+        let files = FileManager.default
+        let store = enabledStore()
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        let unused = String(repeating: "a", count: 64)
+        let folder = String(repeating: "b", count: 64) + ".rtf"
+        let link = String(repeating: "c", count: 64) + ".html"
+        for name in [unused + ".rtf", unused + ".html", unused + ".png", "notes.rtf"] {
+            try rtf.write(to: fixture.formatsDirectory.appendingPathComponent(name))
+        }
+        try files.createDirectory(
+            at: fixture.formatsDirectory.appendingPathComponent(folder), withIntermediateDirectories: false
+        )
+        try files.createSymbolicLink(
+            at: fixture.formatsDirectory.appendingPathComponent(link),
+            withDestinationURL: fixture.formatsDirectory.appendingPathComponent(rtfName)
+        )
+
+        let reloaded = makeStore()
+
+        #expect(fixture.formatFiles == [rtfName, htmlName, unused + ".png", "notes.rtf", folder, link].sorted())
+        #expect(reloaded.history == store.history)
+    }
+
+    @Test func launchSweepWaitsForAHistoryThatLoads() throws {
+        let files = FileManager.default
+        let store = enabledStore()
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        let historyURL = fixture.directory.appendingPathComponent("history.json")
+        let saved = try Data(contentsOf: historyURL)
+        let kept = [rtfName, htmlName].sorted()
+
+        try Data("not json".utf8).write(to: historyURL)
+        #expect(makeStore().history.items.isEmpty)
+        #expect(fixture.formatFiles == kept)
+
+        try saved.write(to: historyURL)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: historyURL.path)
+        #expect(makeStore().history.items.isEmpty)
+        #expect(fixture.formatFiles == kept)
+
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: historyURL.path)
+        #expect(makeStore().history == store.history)
+        #expect(fixture.formatFiles == kept)
+
+        try files.removeItem(at: historyURL)
+        #expect(makeStore().history.items.isEmpty)
+        #expect(fixture.formatFiles.isEmpty)
+    }
+
     // MARK: SystemClipboard
+
+    @Test func formattedTextIsRead() {
+        withPasteboard { pasteboard in
+            let clipboard = SystemClipboard(pasteboard: pasteboard)
+            @MainActor func read(_ types: [(NSPasteboard.PasteboardType, Data)]) -> ClipPayload? {
+                let item = NSPasteboardItem()
+                for (type, data) in types {
+                    item.setData(data, forType: type)
+                }
+                pasteboard.clearContents()
+                pasteboard.writeObjects([item])
+                return clipboard.read()
+            }
+            let string = (NSPasteboard.PasteboardType.string, Data("hello".utf8))
+            #expect(read([(.rtf, rtf), (.html, html), string]) == .formattedText("hello", rtf: rtf, html: html))
+            #expect(read([(.html, html), string]) == .formattedText("hello", rtf: nil, html: html))
+            #expect(read([(.rtf, rtf), (.html, Data()), string]) == .formattedText("hello", rtf: rtf, html: nil))
+            #expect(read([(.rtf, Data()), string]) == .text("hello"))
+            #expect(read([(.png, ClipFixture.png()), (.html, html), string])
+                == .formattedText("hello", rtf: nil, html: html))
+            let file = (NSPasteboard.PasteboardType.fileURL, Data("file:///tmp/a.txt".utf8))
+            #expect(read([file, (.html, html), string]) == .files(["/tmp/a.txt"]))
+            let concealed = (NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"), Data())
+            #expect(read([(.rtf, rtf), (.html, html), string, concealed]) == nil)
+        }
+    }
+
+    @Test func severalItemsReadAsPlainText() {
+        withPasteboard { pasteboard in
+            let items = ["one", "two"].map { text in
+                let item = NSPasteboardItem()
+                item.setString(text, forType: .string)
+                item.setData(rtf, forType: .rtf)
+                item.setData(html, forType: .html)
+                return item
+            }
+            pasteboard.clearContents()
+            pasteboard.writeObjects(items)
+            #expect(SystemClipboard(pasteboard: pasteboard).read() == .text("one\ntwo"))
+        }
+    }
+
+    @Test func formattedTextIsWritten() {
+        withPasteboard { pasteboard in
+            let clipboard = SystemClipboard(pasteboard: pasteboard)
+            clipboard.write(.formattedText("hello", rtf: rtf, html: html))
+            #expect(pasteboard.pasteboardItems?.count == 1)
+            let written: Set<NSPasteboard.PasteboardType> = [.rtf, .html, .string, SystemClipboard.ownWriteType]
+            #expect(written.isSubset(of: pasteboard.pasteboardItems?.first?.types ?? []))
+            #expect(pasteboard.data(forType: .rtf) == rtf)
+            #expect(pasteboard.data(forType: .html) == html)
+            #expect(pasteboard.string(forType: .string) == "hello")
+            #expect(clipboard.read() == nil)
+
+            clipboard.write(.formattedText("hello", rtf: nil, html: html))
+            #expect(pasteboard.data(forType: .rtf) == nil)
+            #expect(pasteboard.data(forType: .html) == html)
+            #expect(pasteboard.types?.contains(SystemClipboard.ownWriteType) == true)
+        }
+    }
+
+    @Test func currentTextDefaultReadsFormattedText() {
+        let clipboard = FakeClipboard()
+        clipboard.next = .formattedText("hello", rtf: rtf, html: nil)
+        #expect(clipboard.currentText() == "hello")
+    }
 
     private func withPasteboard(_ body: (NSPasteboard) throws -> Void) rethrows {
         let pasteboard = NSPasteboard.withUniqueName()

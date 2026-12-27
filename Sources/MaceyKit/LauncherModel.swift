@@ -22,21 +22,27 @@ public protocol ScreenModel: AnyObject, Observable {
     func perform(command: String)
     /// Called once when the screen leaves the stack.
     func teardown()
-    /// Cmd-letter shortcuts for actions on `selectedResult`, shown in the footer.
+    /// Cmd-letter and Cmd-Shift-letter shortcuts for actions on `selectedResult`, shown in the footer.
     var shortcuts: [ScreenShortcut] { get }
 }
 
-/// A Cmd-letter key that performs `action` on the top screen's selected result.
+/// A Cmd-letter or Cmd-Shift-letter key that performs `action` on the top screen's selected result.
 public struct ScreenShortcut: Hashable, Sendable {
     /// One lowercase letter, pressed with Command.
     public let key: String
+    /// Whether Shift is held too.
+    public let shift: Bool
     public let title: String
     public let action: ResultAction
+    /// Whether the footer shows it. False when it does the same as Return; the key still works.
+    public let showsHint: Bool
 
-    public init(key: String, title: String, action: ResultAction) {
+    public init(key: String, shift: Bool = false, title: String, action: ResultAction, showsHint: Bool = true) {
         self.key = key
+        self.shift = shift
         self.title = title
         self.action = action
+        self.showsHint = showsHint
     }
 }
 
@@ -230,11 +236,11 @@ public final class LauncherModel {
         }
     }
 
-    /// Cmd-letter: performs the top screen's shortcut for `key` on its selected result.
+    /// Cmd-letter, or Cmd-Shift-letter with `shift`: performs the top screen's shortcut for it on its selected result.
     @discardableResult
-    public func performShortcut(_ key: String) -> Bool {
+    public func performShortcut(_ key: String, shift: Bool = false) -> Bool {
         guard !actionsVisible, let result = top.selectedResult,
-              let shortcut = top.shortcuts.first(where: { $0.key == key })
+              let shortcut = top.shortcuts.first(where: { $0.key == key && $0.shift == shift })
         else { return false }
         perform(shortcut.action, on: result)
         return true

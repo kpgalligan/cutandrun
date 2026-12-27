@@ -6,6 +6,8 @@ import Observation
 public enum ClipboardCommand {
     public static let paste = "paste"
     public static let copy = "copy"
+    public static let pastePlain = "paste-plain"
+    public static let copyPlain = "copy-plain"
     public static let pin = "pin"
     public static let unpin = "unpin"
     public static let createSnippet = "create-snippet"
@@ -117,21 +119,13 @@ public final class ClipboardScreenModel: ScreenModel {
             return screenResult(actions)
         }
 
-        let copy = ResultAction(
-            id: ClipboardCommand.copy,
-            title: "Copy to Clipboard",
-            effect: .dismissingCommand(ClipboardCommand.copy)
-        )
-        var actions = [copy]
-        if let target {
-            let paste = ResultAction(
-                id: ClipboardCommand.paste,
-                title: "Paste to \(target.name)",
-                effect: permission.isGranted
-                    ? .dismissingCommand(ClipboardCommand.paste)
-                    : .pushScreen(.pasteAccess, query: "")
-            )
-            actions.insert(paste, at: pasteSettings.copyInstead ? 1 : 0)
+        var actions: [ResultAction]
+        if Self.isText(item), item.hasFormatting {
+            actions = pasteSettings.plainText
+                ? plainActions + verbActions(paste: "Paste with Formatting", copy: "Copy with Formatting")
+                : verbActions(paste: "Paste", copy: "Copy to Clipboard") + plainActions
+        } else {
+            actions = verbActions(paste: "Paste", copy: "Copy to Clipboard")
         }
         actions.append(
             item.pinned
@@ -162,6 +156,16 @@ public final class ClipboardScreenModel: ScreenModel {
         )
     }
 
+    /// Cmd Shift V uses plain text. Empty while history is off, when `selectedItem` can still be a clip.
+    public var shortcuts: [ScreenShortcut] {
+        guard store.isEnabled, let item = selectedItem, Self.isText(item), let action = plainActions.first else {
+            return []
+        }
+        let title = action.id == ClipboardCommand.pastePlain ? "Paste Plain Text" : "Copy Plain Text"
+        let differsFromReturn = item.hasFormatting && !pasteSettings.plainText
+        return [ScreenShortcut(key: "v", shift: true, title: title, action: action, showsHint: differsFromReturn)]
+    }
+
     public func moveSelection(by delta: Int) {
         let items = flatItems
         guard !items.isEmpty else { return }
@@ -183,13 +187,13 @@ public final class ClipboardScreenModel: ScreenModel {
     public func perform(command: String) {
         switch command {
         case ClipboardCommand.paste:
-            guard let target, permission.isGranted,
-                  let item = selectedItem, let payload = store.payload(for: item) else { return }
-            clipboard.write(payload)
-            paster.paste(into: target)
-            store.moveToTop(id: item.id, at: now())
+            pasteSelection(plainText: false)
+        case ClipboardCommand.pastePlain:
+            pasteSelection(plainText: true)
         case ClipboardCommand.copy:
             copySelection()
+        case ClipboardCommand.copyPlain:
+            copySelection(plainText: true)
         case ClipboardCommand.pin:
             guard let item = selectedItem else { return }
             store.setPinned(true, id: item.id)
@@ -222,6 +226,38 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private var flatItems: [ClipItem] {
         sections.flatMap(\.items)
+    }
+
+    private static func isText(_ item: ClipItem) -> Bool {
+        item.kind != .image && item.kind != .file
+    }
+
+    private var plainActions: [ResultAction] {
+        verbActions(paste: "Paste as Plain Text", copy: "Copy as Plain Text", plainText: true)
+    }
+
+    /// Paste and copy in the order the settings ask for; only copy without a target.
+    private func verbActions(paste pasteTitle: String, copy copyTitle: String, plainText: Bool = false) -> [ResultAction] {
+        let copyID = plainText ? ClipboardCommand.copyPlain : ClipboardCommand.copy
+        let copy = ResultAction(id: copyID, title: copyTitle, effect: .dismissingCommand(copyID))
+        guard let target else { return [copy] }
+        let pasteID = plainText ? ClipboardCommand.pastePlain : ClipboardCommand.paste
+        let paste = ResultAction(
+            id: pasteID,
+            title: "\(pasteTitle) to \(target.name)",
+            effect: permission.isGranted
+                ? .dismissingCommand(pasteID)
+                : .pushScreen(.pasteAccess, query: plainText ? PasteAccessScreenModel.plainTextQuery : "")
+        )
+        return pasteSettings.copyInstead ? [copy, paste] : [paste, copy]
+    }
+
+    private func pasteSelection(plainText: Bool) {
+        guard let target, permission.isGranted,
+              let item = selectedItem, let payload = store.payload(for: item, plainText: plainText) else { return }
+        clipboard.write(payload)
+        paster.paste(into: target)
+        store.moveToTop(id: item.id, at: now())
     }
 
     private var allowPasteAction: ResultAction? {
@@ -267,7 +303,11 @@ public final class ClipboardScreenModel: ScreenModel {
 
 extension ClipboardScreenModel: PasteSource {
     public func copySelection() {
-        guard let item = selectedItem, let payload = store.payload(for: item) else { return }
+        copySelection(plainText: false)
+    }
+
+    public func copySelection(plainText: Bool) {
+        guard let item = selectedItem, let payload = store.payload(for: item, plainText: plainText) else { return }
         clipboard.write(payload)
     }
 }

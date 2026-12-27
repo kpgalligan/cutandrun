@@ -8,6 +8,14 @@ public protocol PasteSource: AnyObject {
     var target: FrontApp? { get }
     /// Writes the selected item to the clipboard and pastes nothing.
     func copySelection()
+    /// As `copySelection()`, without formatting when `plainText` is true.
+    func copySelection(plainText: Bool)
+}
+
+extension PasteSource {
+    public func copySelection(plainText: Bool) {
+        copySelection()
+    }
 }
 
 /// `.screenCommand` and `.dismissingCommand` ids the paste prompt handles.
@@ -22,6 +30,8 @@ public enum PasteAccessCommand {
 @Observable
 public final class PasteAccessScreenModel: ScreenModel {
     static let tintHex = "#a8482a"
+    /// The `.pushScreen` query for a paste that was to be plain text.
+    public static let plainTextQuery = "plain"
 
     public let title = "Paste Needs Accessibility"
     public let placeholder = "Choose what to do"
@@ -33,6 +43,7 @@ public final class PasteAccessScreenModel: ScreenModel {
     @ObservationIgnored private let source: any PasteSource
     @ObservationIgnored private let permission: any AccessibilityPermission
     @ObservationIgnored private let settings: PasteSettings
+    @ObservationIgnored private let plainText: Bool
     @ObservationIgnored private let cancel: @MainActor () -> Void
 
     public init(
@@ -40,11 +51,13 @@ public final class PasteAccessScreenModel: ScreenModel {
         target: FrontApp,
         permission: any AccessibilityPermission,
         settings: PasteSettings,
+        plainText: Bool = false,
         cancel: @escaping @MainActor () -> Void
     ) {
         self.source = source
         self.permission = permission
         self.settings = settings
+        self.plainText = plainText
         self.cancel = cancel
         headline = "Cut and Run cannot paste into \(target.name)"
         results = [
@@ -77,6 +90,7 @@ public final class PasteAccessScreenModel: ScreenModel {
         source: (any ScreenModel)?,
         permission: any AccessibilityPermission,
         settings: PasteSettings,
+        plainText: Bool = false,
         cancel: @escaping @MainActor () -> Void
     ) -> PasteAccessScreenModel? {
         guard let source = source as? any PasteSource, let target = source.target else { return nil }
@@ -85,6 +99,7 @@ public final class PasteAccessScreenModel: ScreenModel {
             target: target,
             permission: permission,
             settings: settings,
+            plainText: plainText,
             cancel: cancel
         )
     }
@@ -114,7 +129,7 @@ public final class PasteAccessScreenModel: ScreenModel {
             permission.requestAndOpenSettings()
         case PasteAccessCommand.useCopy:
             settings.copyInstead = true
-            source.copySelection()
+            source.copySelection(plainText: plainText)
         case PasteAccessCommand.cancel:
             cancel()
         default:

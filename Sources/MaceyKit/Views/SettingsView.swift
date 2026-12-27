@@ -152,6 +152,16 @@ struct SettingsView: View {
                         + "Paste to the app stays in the Cmd K actions."
                     : "Return pastes the selected clipboard item or snippet into the app you were using."
             )
+            Picker("Clipboard history text", selection: $paste.plainText) {
+                Text("Keep formatting").tag(false)
+                Text("Plain text").tag(true)
+            }
+            caption(
+                paste.plainText
+                    ? "Return pastes or copies clipboard text as plain text. "
+                        + "Paste with Formatting stays in the Cmd K actions."
+                    : "Return pastes or copies clipboard text with its formatting. Cmd Shift V uses plain text."
+            )
             LabeledContent("Accessibility") {
                 Text(model.accessibilityGranted ? "Allowed" : "Not allowed")
             }

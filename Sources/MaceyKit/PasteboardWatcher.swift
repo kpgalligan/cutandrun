@@ -25,10 +25,12 @@ public protocol ClipboardAccess: AnyObject {
 
 extension ClipboardAccess {
     public func currentText() -> String? {
-        if case .text(let text)? = read() {
+        switch read() {
+        case .text(let text)?, .formattedText(let text, _, _)?:
             return text
+        default:
+            return nil
         }
-        return nil
     }
 }
 
@@ -81,7 +83,12 @@ public final class SystemClipboard: ClipboardAccess {
             return .files(urls.map(\.path))
         }
         if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            return .text(text)
+            // With several items AppKit joins their text, rewrites their RTF and returns only the first HTML.
+            guard pasteboard.pasteboardItems?.count == 1 else { return .text(text) }
+            let rtf = formatData(.rtf)
+            let html = formatData(.html)
+            guard rtf != nil || html != nil else { return .text(text) }
+            return .formattedText(text, rtf: rtf, html: html)
         }
         if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff),
            let rep = NSBitmapImageRep(data: data),
@@ -89,6 +96,12 @@ public final class SystemClipboard: ClipboardAccess {
             return .image(png: png, width: rep.pixelsWide, height: rep.pixelsHigh)
         }
         return nil
+    }
+
+    /// The format's exact bytes, never parsed; nil when absent or empty.
+    private func formatData(_ type: NSPasteboard.PasteboardType) -> Data? {
+        guard let data = pasteboard.data(forType: type), !data.isEmpty else { return nil }
+        return data
     }
 
     public func currentText() -> String? {
@@ -105,6 +118,16 @@ public final class SystemClipboard: ClipboardAccess {
         switch payload {
         case .text(let text):
             let item = NSPasteboardItem()
+            item.setString(text, forType: .string)
+            items = [item]
+        case .formattedText(let text, let rtf, let html):
+            let item = NSPasteboardItem()
+            if let rtf {
+                item.setData(rtf, forType: .rtf)
+            }
+            if let html {
+                item.setData(html, forType: .html)
+            }
             item.setString(text, forType: .string)
             items = [item]
         case .files(let paths):

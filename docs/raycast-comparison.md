@@ -2,19 +2,19 @@
 
 **Feature review · 26 December 2026** · Cut and Run `f215daa` · [Raycast for macOS v2.18](https://www.raycast.com/changelog/macos/2-18)
 
-**124 workflows reviewed** · 18 present · 47 partial · 59 missing. At `df964ac` the same rows counted 15 present, 46 partial and 63 missing. At `0ca6593` they counted 12, 33 and 79. Since `df964ac`, four workflows moved out of Missing and two moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.
+**124 workflows reviewed** · 20 present · 45 partial · 59 missing. At `df964ac` the same rows counted 15 present, 46 partial and 63 missing. At `0ca6593` they counted 12, 33 and 79. Since `df964ac`, four workflows moved out of Missing and four moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.
 
 Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.
 
-**Clipboard history comes first.** The first five priorities cover it, and AI prompts follow. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The [script runner](#extensions-and-automation) handles personal automation. Third-party extension hosting and distribution remain separate decisions.
+**Clipboard history comes first.** The first five priorities cover it, and AI prompts follow. The first is done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The [script runner](#extensions-and-automation) handles personal automation. Third-party extension hosting and distribution remain separate decisions.
 
 ## Where to start
 
-The **★** marks 10 workflows behind these priorities. The examples are acceptance tests for future work.
+The **★** marks 10 workflows behind these priorities. The examples are acceptance tests. The first priority is done and the rest are future work.
 
 | Order | Decision | A concrete test of the result |
 |---|---|---|
-| 1 | [Keep copied formatting](#clipboard-history) | Copy styled text, then paste it from history with its formatting. Paste it again as plain text with a shortcut. |
+| 1 | [Keep copied formatting](#clipboard-history) (done) | Copy styled text, then paste it from history with its formatting. Paste it again as plain text with a shortcut. |
 | 2 | [Reach and keep more clips](#clipboard-history) | Copy, pin, delete or open a clip with one shortcut. Keep 1,000 clips or choose more, and see how much space history uses. |
 | 3 | [Find text in images](#clipboard-history) | Search for a word that appears only inside a copied screenshot, then copy the text out. Nothing leaves the Mac. |
 | 4 | [Paste sequentially](#clipboard-history) | Copy three items, then press one hotkey three times to paste them from newest to oldest. |
@@ -31,7 +31,7 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 - **Core** covers ordinary Mac functionality, including public extensions. **Pro** denotes a documented paid Raycast feature. **Mixed** groups free and paid behavior. **Org** covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the [plan comparison](https://www.raycast.com/pricing) and [billing guide](https://manual.raycast.com/billing).
 - The benchmark is the [Raycast Launcher Manual](https://manual.raycast.com/), [v2 changes](https://manual.raycast.com/new-in-v2) and [Mac release notes](https://www.raycast.com/changelog/macos). The manual covers multiple platforms. Windows [Run](https://manual.raycast.com/run), [Games](https://manual.raycast.com/games), mobile features and platform-specific system commands without clear Mac support are excluded. The [Agents app](https://manual.raycast.com/agents) is a [separate Mac download](https://www.raycast.com/changelog/macos/2-18). The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.
 - **Source conflict.** The billing guide still mentions five free notes. The [Mac v2.10 change](https://www.raycast.com/changelog/macos/2-10) and [Notes FAQ](https://www.raycast.com/core-features/notes) explicitly say unlimited. This review follows those feature-specific sources.
-- **Verification.** Checked every row against the code at `f215daa`, including the [catalog](../Sources/MaceyCore/CommandCatalog.swift), [root ranking](../Sources/MaceyCore/RootSearch.swift), [wiring](../Sources/MaceyKit/AppDelegate.swift), [settings](../Sources/MaceyKit/Views/SettingsView.swift) and changes since `df964ac`. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 31 catalog entries include 17 layouts, nine screens, three system commands, Settings and one fallback-only web search. For this revision, 568 Swift tests passed in 40 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.
+- **Verification.** Checked every row against the code at `f215daa`, including the [catalog](../Sources/MaceyCore/CommandCatalog.swift), [root ranking](../Sources/MaceyCore/RootSearch.swift), [wiring](../Sources/MaceyKit/AppDelegate.swift), [settings](../Sources/MaceyKit/Views/SettingsView.swift) and changes since `df964ac`. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 31 catalog entries include 17 layouts, nine screens, three system commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting. With that change, 599 Swift tests passed in 40 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.
 
 ## Review by area
 
@@ -43,7 +43,7 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 | [Files and screenshots](#files-and-screenshots) | 2 | 3 | 3 |
 | [URLs and Quicklinks](#urls-and-quicklinks) | 0 | 4 | 0 |
 | [Calculator and instant answers](#calculator-and-instant-answers) | 1 | 4 | 4 |
-| [Clipboard history](#clipboard-history) | 2 | 6 | 3 |
+| [Clipboard history](#clipboard-history) | 4 | 4 | 3 |
 | [Snippets and placeholders](#snippets-and-placeholders) | 3 | 4 | 2 |
 | [Window management](#window-management) | 2 | 3 | 3 |
 | [System and personal tools](#system-and-personal-tools) | 0 | 1 | 5 |
@@ -54,7 +54,7 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 | [AI tools and reusable workflows](#ai-tools-and-reusable-workflows) | 0 | 0 | 7 |
 | [Preferences and maintenance](#preferences-and-maintenance) | 0 | 4 | 3 |
 | [Backup, sync and organizations](#backup-sync-and-organizations) | 0 | 1 | 4 |
-| **All workflows** | **18** | **47** | **59** |
+| **All workflows** | **20** | **45** | **59** |
 
 ## Search and ranking
 
@@ -178,11 +178,11 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 |---|---|---|---|---|
 | Recall a copy | Present | Core | Search, preview, pin, copy, paste into the active app and delete individual entries. | Opt in first. The list groups pins and recent days, merges duplicates, previews contents and shows source and time. Paste needs Accessibility, and without it a prompt explains how to allow it or switch to copying. Copy is available separately. |
 | ★ Filter by kind | Partial | Core | Distinguish text, emails, links, colors, images and files. | Search checks contents, source app and type. Tab cycles filters. Code is classified but grouped with text. Links require HTTP(S), colors require RGB hex and email has no filter. |
-| ★ Preserve copied formats | Partial | Core | Keep source representations together and pick a format when pasting, including rich text, HTML or plain text. | Stores one payload per change, prioritizing file paths, then plain text, then a PNG conversion. Multiple file paths stay together. Text over 100,000 characters and PNGs over 10 MB are skipped. |
+| ★ Preserve copied formats | Present | Core | Keep source representations together and pick a format when pasting, including rich text, HTML or plain text. | Keeps the plain text with its rich text (RTF) and HTML. Return pastes with formatting, and ⌘⇧V or ⌘K pastes plain text. You cannot choose RTF or HTML alone, other formats are dropped and several items copied together keep plain text only. File paths come first, then text, then a PNG. RTF or HTML over 2 MB is dropped but the text stays. Text over 100,000 characters and PNGs over 10 MB are skipped. |
 | Exclude sensitive apps | Partial | Core | Choose apps whose copies never enter history, including password utilities. | Exclude apps by bundle ID. Attribution uses the observed foreground app, so the true writer can differ. Unknown sources are skipped when exclusions exist. Concealed, transient, generated and self-marked copies stay excluded. |
 | ★ Limit retention | Partial | Mixed | Free offers periods from one day through three months. Pro adds six months, a year and unlimited retention. | Choose 1, 7, 30 or 90 days or no age limit. Up to 200 unpinned entries remain. Pins survive expiry. Recording stays opt-in. No six-month or one-year option. |
 | ★ Clear a time range | Partial | Core | Delete entries from a recent interval or clear the entire history. | Delete one entry or clear unpinned history. No timed deletion or single action to remove every pin as well. |
-| Control pasting and recency | Partial | Core | Choose paste or copy as primary, prefer plain text and optionally promote reused entries. | Settings → General → Paste has Copy to Clipboard instead of pasting, which makes Return copy. A pasted item moves to the top of its pinned or unpinned group, with no off switch. Copying from history does not move it. Text always pastes plain. |
+| Control pasting and recency | Present | Core | Choose paste or copy as primary, prefer plain text and optionally promote reused entries. | Settings → General → Paste can make Return copy instead of paste, and use plain text instead of keeping formatting. A pasted item moves to the top of its pinned or unpinned group, with no off switch. Copying from history does not move it. |
 | ★ Reuse a clip as a snippet | Present | Core | Edit or rename entries, share them or turn frequently used text into a snippet. | Create Snippet opens the editor from a text clip with its contents preserved. Existing drafts are protected. Renaming, editing and sharing the original item remain unavailable. |
 | ★ Search and extract image contents | Missing | Core | Search by recognized words, copy text from an image or decode a QR code. | Image previews show pixels and dimensions. Text inside the image cannot match. |
 | ★ Paste sequentially | Missing | Core | Walk backward through copies with repeated invocations, optional line breaks and a timeout or manual reset. | Every invocation requires choosing an entry. |

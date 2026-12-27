@@ -5,7 +5,7 @@ import MaceyCore
 import Observation
 
 /// Persists `ClipboardHistory` as JSON, written atomically after every change, with images as
-/// PNG files beside it. Records nothing while clipboard history is off.
+/// PNG files and copied RTF and HTML beside it. Records nothing while clipboard history is off.
 @MainActor
 @Observable
 public final class ClipboardStore {
@@ -13,6 +13,8 @@ public final class ClipboardStore {
         .appendingPathComponent("Clipboard", isDirectory: true)
     public static let enabledDefaultsKey = "clipboard.enabled"
     public static let maxImageBytes = 10_000_000
+    /// The limit for one RTF or HTML format.
+    public static let maxFormatBytes = 2_000_000
 
     private static let retentionKey = "clipboard.retentionDays"
     private static let exclusionsKey = "clipboard.excludedBundleIDs"
@@ -47,12 +49,12 @@ public final class ClipboardStore {
         self.defaults = defaults
         self.storedEnabled = defaults.bool(forKey: Self.enabledDefaultsKey)
         let fileURL = directory.appendingPathComponent("history.json")
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode(ClipboardHistory.self, from: data) {
-            history = decoded
-        } else {
-            history = ClipboardHistory()
+        let saved = (try? Data(contentsOf: fileURL)).flatMap {
+            try? JSONDecoder().decode(ClipboardHistory.self, from: $0)
         }
+        history = saved ?? ClipboardHistory()
+        // A history that exists but did not load may still use the format files.
+        if saved != nil || fileType(fileURL) == nil { sweepFormats() }
         pruneExpired()
     }
 
@@ -93,7 +95,7 @@ public final class ClipboardStore {
         guard retention != .noAgeLimit else { return }
         var candidate = history
         let removed = candidate.removeExpired(retention: retention, now: now())
-        if !removed.isEmpty { commit(candidate, removed: removed) }
+        if !removed.isEmpty { commit(candidate) }
     }
 
     private var historyURL: URL {
@@ -104,29 +106,31 @@ public final class ClipboardStore {
         directory.appendingPathComponent("Images", isDirectory: true)
     }
 
+    private var formatsDirectory: URL {
+        directory.appendingPathComponent("Formats", isDirectory: true)
+    }
+
     public func record(_ payload: ClipPayload, source: FrontApp?, at date: Date) {
         guard isEnabled, !isExcluded(source) else { return }
-        var createdImage: String?
+        var created: Set<String> = []
         let item: ClipItem
         switch payload {
         case .text(let text):
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  text.count <= ClipboardHistory.maxTextLength
-            else { return }
-            item = ClipItem(
-                kind: ClipClassifier.kind(of: text, sourceBundleID: source?.bundleID),
-                text: text,
-                sourceApp: source?.name,
-                copiedAt: date
-            )
+            guard let clip = textItem(text, source: source, at: date) else { return }
+            item = clip
+        case .formattedText(let text, let rtf, let html):
+            guard var clip = textItem(text, source: source, at: date) else { return }
+            clip.rtfFile = saveFormat(rtf, fileExtension: "rtf", created: &created)
+            clip.htmlFile = saveFormat(html, fileExtension: "html", created: &created)
+            item = clip
         case .files(let paths):
             guard !paths.isEmpty else { return }
             item = ClipItem(kind: .file, text: paths.joined(separator: "\n"), sourceApp: source?.name, copiedAt: date)
         case .image(let png, let width, let height):
             guard png.count <= Self.maxImageBytes else { return }
-            let name = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png"
+            let name = Self.fileName(for: png, fileExtension: "png")
             do {
-                if try writeImageIfAbsent(png, name: name) { createdImage = name }
+                if try writeIfAbsent(png, name: name, in: imagesDirectory) { created.insert(name) }
             } catch {
                 NSLog("Cut and Run: could not save clipboard image")
                 return
@@ -142,13 +146,14 @@ public final class ClipboardStore {
             )
         }
         var candidate = history
-        var removed = candidate.insert(item)
-        removed += candidate.removeExpired(retention: retention, now: now())
-        commit(candidate, removed: removed, createdImage: createdImage)
+        candidate.insert(item)
+        _ = candidate.removeExpired(retention: retention, now: now())
+        commit(candidate, created: created)
     }
 
     /// What pasting `item` puts on the pasteboard; nil when its image file is missing or unreadable.
-    public func payload(for item: ClipItem) -> ClipPayload? {
+    /// Text comes with the formats that can be read, or with none for `plainText`.
+    public func payload(for item: ClipItem, plainText: Bool = false) -> ClipPayload? {
         switch item.kind {
         case .image:
             guard let url = imageURL(for: item), let data = try? Data(contentsOf: url) else { return nil }
@@ -156,43 +161,87 @@ public final class ClipboardStore {
         case .file:
             return .files(item.filePaths)
         default:
-            return .text(item.text)
+            guard !plainText else { return .text(item.text) }
+            let rtf = savedFormat(item.rtfFile, fileExtension: "rtf")
+            let html = savedFormat(item.htmlFile, fileExtension: "html")
+            guard rtf != nil || html != nil else { return .text(item.text) }
+            return .formattedText(item.text, rtf: rtf, html: html)
         }
     }
 
     public func imageURL(for item: ClipItem) -> URL? {
         guard let name = item.imageFile else { return nil }
-        return regularImage(named: name)
+        return regularFile(named: name, fileExtension: "png", in: imagesDirectory)
     }
 
     public func setPinned(_ pinned: Bool, id: UUID) {
         guard let item = history.items.first(where: { $0.id == id }), item.pinned != pinned else { return }
         var candidate = history
         candidate.setPinned(pinned, id: id)
-        let removed = candidate.removeExpired(retention: retention, now: now())
-        commit(candidate, removed: removed)
+        _ = candidate.removeExpired(retention: retention, now: now())
+        commit(candidate)
     }
 
     /// Moves a pasted item to the top of the list.
     public func moveToTop(id: UUID, at date: Date) {
         var candidate = history
         guard candidate.moveToTop(id: id, at: date) else { return }
-        commit(candidate, removed: [])
+        commit(candidate)
     }
 
     public func remove(id: UUID) {
         var candidate = history
-        guard let removed = candidate.remove(id: id) else { return }
-        commit(candidate, removed: [removed])
+        guard candidate.remove(id: id) != nil else { return }
+        commit(candidate)
     }
 
     public func clearUnpinned() {
         var candidate = history
         let removed = candidate.removeUnpinned()
-        if !removed.isEmpty { commit(candidate, removed: removed) }
+        if !removed.isEmpty { commit(candidate) }
     }
 
     // MARK: - Private
+
+    /// nil when `text` is blank or too long to record.
+    private func textItem(_ text: String, source: FrontApp?, at date: Date) -> ClipItem? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              text.count <= ClipboardHistory.maxTextLength
+        else { return nil }
+        return ClipItem(
+            kind: ClipClassifier.kind(of: text, sourceBundleID: source?.bundleID),
+            text: text,
+            sourceApp: source?.name,
+            copiedAt: date
+        )
+    }
+
+    /// The saved file's name; nil when there is no such format or it cannot be kept.
+    private func saveFormat(_ data: Data?, fileExtension: String, created: inout Set<String>) -> String? {
+        guard let data else { return nil }
+        guard !data.isEmpty, data.count <= Self.maxFormatBytes else {
+            NSLog("Cut and Run: did not keep clipboard \(fileExtension) of \(data.count) bytes")
+            return nil
+        }
+        let name = Self.fileName(for: data, fileExtension: fileExtension)
+        do {
+            if try writeIfAbsent(data, name: name, in: formatsDirectory) { created.insert(name) }
+        } catch {
+            NSLog("Cut and Run: could not save clipboard \(fileExtension)")
+            return nil
+        }
+        return name
+    }
+
+    private func savedFormat(_ name: String?, fileExtension: String) -> Data? {
+        guard let name, let url = regularFile(named: name, fileExtension: fileExtension, in: formatsDirectory),
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        return data
+    }
+
+    private static func fileName(for data: Data, fileExtension: String) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + "." + fileExtension
+    }
 
     private func createDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(
@@ -209,46 +258,70 @@ public final class ClipboardStore {
         return info.st_mode & S_IFMT
     }
 
-    private func regularImage(named name: String) -> URL? {
-        guard name.utf8.count == 68, name.hasSuffix(".png"),
+    private func regularFile(named name: String, fileExtension: String, in folder: URL) -> URL? {
+        guard name.utf8.count == 65 + fileExtension.utf8.count, name.hasSuffix("." + fileExtension),
               name.utf8.prefix(64).allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              fileType(imagesDirectory) == S_IFDIR else { return nil }
-        let url = imagesDirectory.appendingPathComponent(name)
+              fileType(folder) == S_IFDIR else { return nil }
+        let url = folder.appendingPathComponent(name)
         return fileType(url) == S_IFREG ? url : nil
     }
 
-    private func writeImageIfAbsent(_ png: Data, name: String) throws -> Bool {
-        if fileType(imagesDirectory) == nil { try createDirectory(imagesDirectory) }
-        guard fileType(imagesDirectory) == S_IFDIR else { throw CocoaError(.fileWriteUnknown) }
-        let url = imagesDirectory.appendingPathComponent(name)
+    private func writeIfAbsent(_ data: Data, name: String, in folder: URL) throws -> Bool {
+        if fileType(folder) == nil { try createDirectory(folder) }
+        guard fileType(folder) == S_IFDIR else { throw CocoaError(.fileWriteUnknown) }
+        let url = folder.appendingPathComponent(name)
         if let type = fileType(url) {
             guard type == S_IFREG else { throw CocoaError(.fileWriteUnknown) }
             return false
         }
-        try png.write(to: url, options: .withoutOverwriting)
+        try data.write(to: url, options: .withoutOverwriting)
         return true
     }
 
+    /// Saves `candidate`, then deletes the files only the previous history used. `created` names the
+    /// files written for this change, which are deleted when it fails.
     @discardableResult
-    private func commit(_ candidate: ClipboardHistory, removed: [ClipItem], createdImage: String? = nil) -> Bool {
+    private func commit(_ candidate: ClipboardHistory, created: Set<String> = []) -> Bool {
         do {
             try createDirectory(directory)
             try JSONEncoder().encode(candidate).write(to: historyURL, options: .atomic)
         } catch {
-            if let createdImage { deleteUnreferencedImages([createdImage]) }
+            deleteUnreferencedFiles(created)
             NSLog("Cut and Run: could not save clipboard history")
             return false
         }
+        let previous = Self.referencedFiles(history)
         history = candidate
-        deleteUnreferencedImages(Set(removed.filter { $0.kind == .image }.compactMap(\.imageFile)))
+        deleteUnreferencedFiles(previous.union(created))
         return true
     }
 
-    private func deleteUnreferencedImages(_ names: Set<String>) {
+    private static func referencedFiles(_ history: ClipboardHistory) -> Set<String> {
+        Set(history.items.flatMap { [$0.imageFile, $0.rtfFile, $0.htmlFile].compactMap { $0 } })
+    }
+
+    private func deleteUnreferencedFiles(_ names: Set<String>) {
         guard !names.isEmpty else { return }
-        let referenced = Set(history.items.compactMap(\.imageFile))
-        for name in names.subtracting(referenced) {
-            if let url = regularImage(named: name) {
+        for name in names.subtracting(Self.referencedFiles(history)) {
+            let url = regularFile(named: name, fileExtension: "png", in: imagesDirectory) ?? regularFormat(named: name)
+            if let url {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private func regularFormat(named name: String) -> URL? {
+        regularFile(named: name, fileExtension: "rtf", in: formatsDirectory)
+            ?? regularFile(named: name, fileExtension: "html", in: formatsDirectory)
+    }
+
+    /// Deletes format files no item uses, such as those left behind by a build that does not know them.
+    private func sweepFormats() {
+        guard fileType(formatsDirectory) == S_IFDIR,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: formatsDirectory.path)
+        else { return }
+        for name in Set(names).subtracting(Self.referencedFiles(history)) {
+            if let url = regularFormat(named: name) {
                 try? FileManager.default.removeItem(at: url)
             }
         }

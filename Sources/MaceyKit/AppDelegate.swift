@@ -203,7 +203,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .pasteAccess:
                 // The list screen being pasted from is still on top here.
                 return PasteAccessScreenModel.make(
-                    source: weakModel?.top, permission: permission, settings: pasteSettings
+                    source: weakModel?.top, permission: permission, settings: pasteSettings,
+                    plainText: query == PasteAccessScreenModel.plainTextQuery
                 ) {
                     weakModel?.pop()
                 }

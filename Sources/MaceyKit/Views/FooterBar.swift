@@ -64,10 +64,10 @@ struct FooterBar: View {
                     .fill(Theme.panelBorder)
                     .frame(width: 1, height: 16)
             }
-            ForEach(shortcuts, id: \.key) { shortcut in
+            ForEach(shortcuts, id: \.self) { shortcut in
                 HStack(spacing: 6) {
                     Text(shortcut.title)
-                    Keycap(label: "Cmd \(shortcut.key.uppercased())")
+                    Keycap(label: "Cmd \(shortcut.shift ? "Shift " : "")\(shortcut.key.uppercased())")
                 }
                 Rectangle()
                     .fill(Theme.panelBorder)

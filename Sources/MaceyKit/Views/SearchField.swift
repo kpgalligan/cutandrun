@@ -7,8 +7,9 @@ import SwiftUI
 final class LauncherTextField: NSTextField {
     var onToggleActions: (() -> Void)?
     var onAlternate: (() -> Void)?
-    /// Gets a single letter pressed with exactly Command; returns whether it was handled.
-    var onShortcut: ((String) -> Bool)?
+    /// Gets a single lowercase letter pressed with exactly Command or exactly Command and Shift, and
+    /// whether Shift was held; returns whether it was handled.
+    var onShortcut: ((String, Bool) -> Bool)?
     /// Called after the field takes keyboard focus.
     var onFocus: (() -> Void)?
     var wantsFocus = true
@@ -29,11 +30,11 @@ final class LauncherTextField: NSTextField {
             onAlternate?()
             return true
         }
-        if modifiers == .command,
+        if modifiers == .command || modifiers == [.command, .shift],
            let key = event.charactersIgnoringModifiers?.lowercased(),
            key.count == 1,
            key.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }),
-           onShortcut?(key) == true {
+           onShortcut?(key, modifiers.contains(.shift)) == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -81,8 +82,8 @@ struct SearchTextField: NSViewRepresentable {
         field.onAlternate = { [weak coordinator = context.coordinator] in
             coordinator?.model.performAlternate()
         }
-        field.onShortcut = { [weak coordinator = context.coordinator] key in
-            coordinator?.model.performShortcut(key) ?? false
+        field.onShortcut = { [weak coordinator = context.coordinator] key, shift in
+            coordinator?.model.performShortcut(key, shift: shift) ?? false
         }
         field.onFocus = { [weak coordinator = context.coordinator] in
             coordinator?.fieldDidTakeFocus()
