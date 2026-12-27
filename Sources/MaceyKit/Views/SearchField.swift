@@ -2,13 +2,10 @@ import AppKit
 import MaceyCore
 import SwiftUI
 
-/// The text field the launcher types into. Cmd K toggles the action list and Cmd Return performs the
-/// alternate action from anywhere in the panel.
+/// The text field the launcher types into. It sees Command keys pressed anywhere in the panel.
 final class LauncherTextField: NSTextField {
-    var onToggleActions: (() -> Void)?
-    var onAlternate: (() -> Void)?
-    /// Gets a single letter pressed with exactly Command; returns whether it was handled.
-    var onShortcut: ((String) -> Bool)?
+    /// Gets every key equivalent first; returns whether it was handled.
+    var onKeyEquivalent: ((NSEvent) -> Bool)?
     /// Called after the field takes keyboard focus.
     var onFocus: (() -> Void)?
     var wantsFocus = true
@@ -20,23 +17,7 @@ final class LauncherTextField: NSTextField {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
-            onToggleActions?()
-            return true
-        }
-        if modifiers == .command, event.keyCode == 36 || event.keyCode == 76 {
-            onAlternate?()
-            return true
-        }
-        if modifiers == .command,
-           let key = event.charactersIgnoringModifiers?.lowercased(),
-           key.count == 1,
-           key.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }),
-           onShortcut?(key) == true {
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
+        onKeyEquivalent?(event) == true || super.performKeyEquivalent(with: event)
     }
 
     override func viewDidMoveToWindow() {
@@ -75,14 +56,8 @@ struct SearchTextField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.stringValue = text
         field.placeholderAttributedString = placeholderString(placeholder)
-        field.onToggleActions = { [weak coordinator = context.coordinator] in
-            coordinator?.toggleActions()
-        }
-        field.onAlternate = { [weak coordinator = context.coordinator] in
-            coordinator?.model.performAlternate()
-        }
-        field.onShortcut = { [weak coordinator = context.coordinator] key in
-            coordinator?.model.performShortcut(key) ?? false
+        field.onKeyEquivalent = { [weak coordinator = context.coordinator] event in
+            coordinator?.handleKeyEquivalent(event) ?? false
         }
         field.onFocus = { [weak coordinator = context.coordinator] in
             coordinator?.fieldDidTakeFocus()
@@ -133,8 +108,21 @@ struct SearchTextField: NSViewRepresentable {
             self.model = model
         }
 
-        func toggleActions() {
-            model.actionsVisible.toggle()
+        /// Cmd K, Cmd Return and the top screen's Cmd-letter shortcuts, pressed with no other modifier.
+        /// Caps Lock and the keypad flag do not matter.
+        func handleKeyEquivalent(_ event: NSEvent) -> Bool {
+            guard event.modifierFlags.intersection([.shift, .control, .option, .command]) == .command else { return false }
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if key == "k" {
+                model.actionsVisible.toggle()
+                return true
+            }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if !event.isARepeat { model.performAlternate() }
+                return true
+            }
+            guard key.count == 1, key.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }) else { return false }
+            return model.performShortcut(key, isRepeat: event.isARepeat)
         }
 
         /// Gives focus back to a script's text argument, as after a click in the search bar.
@@ -155,7 +143,7 @@ struct SearchTextField: NSViewRepresentable {
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
-            if model.topScreenID == .scriptInput || model.topScreenID == .pasteAccess,
+            if [.scriptInput, .pasteAccess, .clipboardHistory].contains(model.topScreenID),
                let event, event.type == .keyDown, event.isARepeat {
                 return true
             }
@@ -175,6 +163,10 @@ struct SearchTextField: NSViewRepresentable {
                 model.moveSelection(by: -1)
             case #selector(NSResponder.moveDown(_:)):
                 model.moveSelection(by: 1)
+            case #selector(NSResponder.scrollPageUp(_:)):
+                return model.scrollPreview(pages: -1)
+            case #selector(NSResponder.scrollPageDown(_:)):
+                return model.scrollPreview(pages: 1)
             case #selector(NSResponder.insertNewline(_:)):
                 return handleNewline(event: NSApp.currentEvent)
             case #selector(NSResponder.cancelOperation(_:)):

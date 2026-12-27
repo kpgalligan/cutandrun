@@ -28,6 +28,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let ai = SlaudeAIService()
         let clipboard = SystemClipboard()
         let clipboardStore = ClipboardStore()
+        clipboardStore.sweepOpenedImages()
         let frontApps = FrontAppTracker()
         let permission = SystemAccessibilityPermission()
         let windowSettings = WindowSettings()
@@ -154,7 +155,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     frontApps: frontApps,
                     permission: permission,
                     paster: paster,
-                    pasteSettings: pasteSettings
+                    pasteSettings: pasteSettings,
+                    open: { $0.forEach { performer.perform(.open($0)) } },
+                    dismiss: { weakModel?.onDismiss?() }
                 )
             case .snippets:
                 return SnippetsScreenModel(

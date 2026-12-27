@@ -241,6 +241,13 @@ extension ClipItem {
         return text.split(separator: "\n").map(String.init)
     }
 
+    /// The http or https URL of a link clip, checked again because `kind` is read from disk.
+    public var webURL: URL? {
+        guard kind == .link else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ClipClassifier.isLink(trimmed) ? URLComponents(string: trimmed)?.url : nil
+    }
+
     public var colorHex: String? {
         guard kind == .color else { return nil }
         return ClipClassifier.colorHex(text)
@@ -382,7 +389,7 @@ public enum ClipClassifier {
         return "#" + expanded.uppercased()
     }
 
-    private static func isLink(_ text: String) -> Bool {
+    fileprivate static func isLink(_ text: String) -> Bool {
         guard !text.isEmpty, !text.contains(where: { $0.isWhitespace }),
               let components = URLComponents(string: text),
               let scheme = components.scheme?.lowercased(),

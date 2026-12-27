@@ -470,6 +470,25 @@ struct SnippetScreenTests {
 
     // MARK: Launcher
 
+    @Test func newRunsItsRowInTheActionList() throws {
+        add("One")
+        let screen = try open()
+        let result = try #require(screen.selectedResult)
+        let labels = result.actions.compactMap { model.keyLabel(for: $0) }
+        #expect(labels.sorted() == ["Cmd E", "Cmd N"])
+
+        model.actionsVisible = true
+        model.actionQuery = "zzqx"
+        #expect(!model.performShortcut("n"))
+        #expect(model.top === screen && model.actionsVisible)
+
+        model.actionQuery = ""
+        #expect(model.performShortcut("n"))
+        let editor = try editor()
+        let save = try #require(editor.selectedResult?.actions.first { $0.id == SnippetCommand.save })
+        #expect(model.keyLabel(for: save) == "Cmd S")
+    }
+
     @Test func unknownShortcutsAndRootPop() throws {
         #expect(!model.performShortcut("n"))
         model.pop()

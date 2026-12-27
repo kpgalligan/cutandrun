@@ -18,6 +18,8 @@ public protocol ScreenModel: AnyObject, Observable {
     func moveSelection(by delta: Int)
     /// The action Cmd Return performs on `selectedResult`, nil when there is none.
     var alternateAction: ResultAction? { get }
+    /// Whether the footer shows the Cmd Return hint. The key works either way.
+    var showsAlternateHint: Bool { get }
     /// Runs a `.screenCommand` id or a `ScreenCommand` sent by `LauncherModel`.
     func perform(command: String)
     /// Called once when the screen leaves the stack.
@@ -61,6 +63,7 @@ enum FooterHint: Equatable {
 extension ScreenModel {
     public var shortcuts: [ScreenShortcut] { [] }
     public var alternateAction: ResultAction? { nil }
+    public var showsAlternateHint: Bool { true }
     public func perform(command: String) {}
     public func teardown() {}
 }
@@ -249,13 +252,57 @@ public final class LauncherModel {
     }
 
     /// Cmd-letter or Shift Return: performs the top screen's shortcut for `key` on its selected result.
+    /// With the action list open it performs the row that shows the key. Returns whether there was an
+    /// action to perform; a repeat performs nothing.
     @discardableResult
-    public func performShortcut(_ key: String) -> Bool {
-        guard !actionsVisible, let result = top.selectedResult,
-              let shortcut = top.shortcuts.first(where: { $0.key == key })
+    public func performShortcut(_ key: String, isRepeat: Bool = false) -> Bool {
+        guard let result = top.selectedResult,
+              let shortcut = top.shortcuts.first(where: { $0.key == key }),
+              let action = actionsVisible ? listedAction(showing: shortcut.keyLabel) : shortcut.action
         else { return false }
-        perform(shortcut.action, on: result)
+        if !isRepeat { perform(action, on: result) }
         return true
+    }
+
+    /// The key that performs `action` on the top screen, as the action list shows it. Titles are not
+    /// compared: the same action can have a shorter one in the footer.
+    func keyLabel(for action: ResultAction) -> String? {
+        if let alternate = top.alternateAction, alternate.id == action.id, alternate.effect == action.effect {
+            return Self.alternateKeyLabel
+        }
+        return top.shortcuts.first { $0.action.id == action.id && $0.action.effect == action.effect }?.keyLabel
+    }
+
+    private static let alternateKeyLabel = "Cmd Return"
+
+    private func listedAction(showing label: String) -> ResultAction? {
+        filteredActions.first { keyLabel(for: $0) == label }
+    }
+
+    /// Page Up (-1) or Page Down (1) in the clipboard preview; returns whether the screen took the key.
+    @discardableResult
+    public func scrollPreview(pages: Int) -> Bool {
+        guard !actionsVisible, previewURL == nil, let screen = top as? ClipboardScreenModel else { return false }
+        return screen.scrollPreview(pages: pages)
+    }
+
+    // MARK: Footer
+
+    var footerPrimaryTitle: String? {
+        guard previewURL == nil, let result = top.selectedResult else { return nil }
+        let actions = actionsVisible ? filteredActions : result.actions
+        let index = actionsVisible ? actionSelection : 0
+        return actions.indices.contains(index) ? actions[index].title : nil
+    }
+
+    var footerAlternateTitle: String? {
+        guard !actionsVisible, previewURL == nil, top.selectedResult != nil, top.showsAlternateHint else { return nil }
+        return top.alternateAction?.title
+    }
+
+    var footerShortcuts: [ScreenShortcut] {
+        guard !actionsVisible, previewURL == nil, top.selectedResult != nil else { return [] }
+        return top.shortcuts.filter(\.showsHint)
     }
 
     /// A click on a footer hint: does what its key does.
@@ -325,9 +372,12 @@ public final class LauncherModel {
         top.perform(command: ScreenCommand.backTab)
     }
 
-    /// Cmd Return: performs the top screen's alternate action on its selected result.
+    /// Cmd Return: performs the top screen's alternate action on its selected result. With the action
+    /// list open it performs the row that shows the key.
     public func performAlternate() {
-        guard !actionsVisible, let result = top.selectedResult, let action = top.alternateAction else { return }
+        guard let result = top.selectedResult,
+              let action = actionsVisible ? listedAction(showing: Self.alternateKeyLabel) : top.alternateAction
+        else { return }
         perform(action, on: result)
     }
 

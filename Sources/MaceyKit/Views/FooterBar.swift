@@ -115,16 +115,18 @@ private struct FooterHintStyle: ButtonStyle {
 
 struct Keycap: View {
     let label: String
+    /// Drawn on an accent-filled row.
+    var selected = false
 
     var body: some View {
         Text(label)
             .font(.system(size: Theme.chipFontSize))
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundStyle(selected ? Theme.selectedSecondaryText : Theme.secondaryText)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.chipRadius)
-                    .strokeBorder(Theme.chipBorder, lineWidth: 1)
+                    .strokeBorder(selected ? Theme.selectedChipBorder : Theme.chipBorder, lineWidth: 1)
             )
             .fixedSize()
     }

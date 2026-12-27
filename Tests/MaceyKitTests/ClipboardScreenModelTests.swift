@@ -29,6 +29,13 @@ struct ClipboardScreenModelTests {
     let usage: UsageStore
     let model: LauncherModel
     let dismissCounter = LauncherModelTests.Counter()
+    let opener = Opener()
+
+    /// The URLs of every Open, in place of opening them.
+    @MainActor
+    final class Opener {
+        var batches: [[URL]] = []
+    }
 
     init() throws {
         fixture = try Fixture(apps: [])
@@ -50,6 +57,7 @@ struct ClipboardScreenModelTests {
         let pasteSettings = self.pasteSettings
         let now = self.now
         let snippets = self.snippets
+        let opener = self.opener
         weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
             if screen == .snippetEditor {
@@ -74,6 +82,8 @@ struct ClipboardScreenModelTests {
                 permission: permission,
                 paster: paster,
                 pasteSettings: pasteSettings,
+                open: { opener.batches.append($0) },
+                dismiss: { launcher?.onDismiss?() },
                 calendar: Self.calendar,
                 now: { now }
             )
@@ -457,6 +467,10 @@ struct ClipboardScreenModelTests {
         (screen.selectedResult?.actions ?? []).prefix { $0.id != "pin" }.map { "\($0.id): \($0.title)" }
     }
 
+    private func plainShortcuts(_ screen: ClipboardScreenModel) -> [ScreenShortcut] {
+        screen.shortcuts.filter { $0.key == ScreenShortcut.shiftReturn }
+    }
+
     /// Performs every leading action, then Shift Return, and returns what each wrote.
     private func written(_ screen: ClipboardScreenModel) throws -> [ClipPayload] {
         let start = clipboard.writes.count
@@ -474,16 +488,16 @@ struct ClipboardScreenModelTests {
         let paste = ["paste: Paste to Safari", "copy: Copy to Clipboard"]
         let plain = ["paste-plain: Paste as Plain Text to Safari", "copy-plain: Copy as Plain Text"]
         #expect(leading(screen) == paste + plain)
-        #expect(screen.shortcuts.map(\.showsHint) == [true])
+        #expect(plainShortcuts(screen).map(\.showsHint) == [true])
         #expect(Array(actionIDs(screen).dropFirst(4)) == tail)
-        #expect(screen.shortcuts.map(\.title) == ["Paste Plain Text"])
+        #expect(plainShortcuts(screen).map(\.title) == ["Paste Plain Text"])
         #expect(try written(screen) == [formatted, formatted, .text("hello"), .text("hello"), .text("hello")])
         #expect(paster.pasted.count == 3)
         #expect(dismissals == 5)
 
         pasteSettings.copyInstead = true
         #expect(leading(screen) == paste.reversed() + plain.reversed())
-        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(plainShortcuts(screen).map(\.title) == ["Copy Plain Text"])
         #expect(try written(screen) == [formatted, formatted, .text("hello"), .text("hello"), .text("hello")])
         #expect(paster.pasted.count == 5)
     }
@@ -496,15 +510,15 @@ struct ClipboardScreenModelTests {
         let kept = ["paste: Paste with Formatting to Safari", "copy: Copy with Formatting"]
         #expect(leading(screen) == plain + kept)
         // Return already pastes plain text, so the footer leaves the hint out.
-        #expect(screen.shortcuts.map(\.showsHint) == [false])
+        #expect(plainShortcuts(screen).map(\.showsHint) == [false])
         #expect(Array(actionIDs(screen).dropFirst(4)) == tail)
-        #expect(screen.shortcuts.map(\.title) == ["Paste Plain Text"])
+        #expect(plainShortcuts(screen).map(\.title) == ["Paste Plain Text"])
         #expect(try written(screen) == [.text("hello"), .text("hello"), formatted, formatted, .text("hello")])
         #expect(paster.pasted.count == 3)
 
         pasteSettings.copyInstead = true
         #expect(leading(screen) == plain.reversed() + kept.reversed())
-        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(plainShortcuts(screen).map(\.title) == ["Copy Plain Text"])
         #expect(try written(screen) == [.text("hello"), .text("hello"), formatted, formatted, .text("hello")])
         #expect(paster.pasted.count == 5)
     }
@@ -517,7 +531,7 @@ struct ClipboardScreenModelTests {
         #expect(try written(screen) == [formatted, .text("hello"), .text("hello")])
         pasteSettings.plainText = true
         #expect(leading(screen) == ["copy-plain: Copy as Plain Text", "copy: Copy with Formatting"])
-        #expect(screen.shortcuts.map(\.title) == ["Copy Plain Text"])
+        #expect(plainShortcuts(screen).map(\.title) == ["Copy Plain Text"])
         #expect(try written(screen) == [.text("hello"), formatted, .text("hello")])
         #expect(paster.pasted.isEmpty)
     }
@@ -530,8 +544,8 @@ struct ClipboardScreenModelTests {
         for item in store.history.items {
             screen.select(id: item.id)
             #expect(leading(screen) == ["paste: Paste to Safari", "copy: Copy to Clipboard"])
-            #expect(screen.shortcuts.map(\.action.title) == ["Paste as Plain Text to Safari"])
-            #expect(screen.shortcuts.map(\.showsHint) == [false])
+            #expect(plainShortcuts(screen).map(\.action.title) == ["Paste as Plain Text to Safari"])
+            #expect(plainShortcuts(screen).map(\.showsHint) == [false])
             #expect(try written(screen) == Array(repeating: .text(item.text), count: 3))
         }
         store.record(.files(["/tmp/a"]), source: nil, at: now)
@@ -540,7 +554,7 @@ struct ClipboardScreenModelTests {
         for item in store.history.items.filter({ $0.kind == .file || $0.kind == .image }) {
             screen.select(id: item.id)
             #expect(leading(screen) == ["paste: Paste to Safari", "copy: Copy to Clipboard"])
-            #expect(screen.shortcuts.isEmpty)
+            #expect(plainShortcuts(screen).isEmpty)
             #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
         }
         #expect(clipboard.writes == writes)
@@ -581,14 +595,14 @@ struct ClipboardScreenModelTests {
     @Test func noPlainPasteWithoutAVisibleClip() throws {
         store.isEnabled = true
         let screen = try open()
-        #expect(screen.shortcuts.isEmpty)
+        #expect(plainShortcuts(screen).isEmpty)
         #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
 
         recordFormatted()
-        #expect(screen.shortcuts.count == 1)
+        #expect(plainShortcuts(screen).count == 1)
         store.isEnabled = false
         #expect(screen.selectedItem != nil)
-        #expect(screen.shortcuts.isEmpty)
+        #expect(plainShortcuts(screen).isEmpty)
         #expect(!model.performShortcut(ScreenShortcut.shiftReturn))
         #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
         #expect(dismissals == 0)
@@ -611,10 +625,10 @@ struct ClipboardScreenModelTests {
         try press([.shift, .capsLock])
         #expect(clipboard.writes == [formatted, formatted, .text("hello"), .text("hello")])
 
-        // With the action list open it performs the selected action, as Return does.
+        // With the action list open it performs the row that shows it, not the selected one.
         model.actionsVisible = true
         try press(.shift)
-        #expect(clipboard.writes.last == formatted)
+        #expect(clipboard.writes.count == 5 && clipboard.writes.last == .text("hello"))
     }
 
     @Test func shiftReturnIsReturnWithoutPlainText() throws {
@@ -646,7 +660,464 @@ struct ClipboardScreenModelTests {
         model.perform(.actions)
         #expect(!model.actionsVisible)
         model.perform(.alternate)
-        #expect(clipboard.writes.count == 3)
+        #expect(clipboard.writes.count == 4 && clipboard.writes.last == formatted)
+    }
+
+    // MARK: Direct shortcuts
+
+    private func key(
+        _ characters: String, _ modifiers: NSEvent.ModifierFlags = .command, repeated: Bool = false, code: UInt16 = 0
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: repeated, keyCode: code
+        ))
+    }
+
+    private func commandReturn(_ modifiers: NSEvent.ModifierFlags = .command, repeated: Bool = false) throws -> NSEvent {
+        try key("\r", modifiers, repeated: repeated, code: 36)
+    }
+
+    private func shiftReturn() throws -> NSEvent {
+        try key("\r", .shift, code: 36)
+    }
+
+    /// Opens the action list and selects the row `id`.
+    private func openList(selecting id: String) throws {
+        model.actionsVisible = true
+        model.moveSelection(by: try #require(model.filteredActions.firstIndex { $0.id == id }))
+        #expect(model.filteredActions[model.actionSelection].id == id)
+    }
+
+    @Test func commandReturnDoesTheOtherVerb() throws {
+        recordFormatted()
+        let screen = try open()
+        #expect(screen.alternateAction?.title == "Copy")
+        model.performAlternate()
+        #expect(clipboard.writes == [formatted] && paster.pasted.isEmpty && dismissals == 1)
+
+        pasteSettings.copyInstead = true
+        #expect(screen.alternateAction?.title == "Paste")
+        model.performAlternate()
+        #expect(clipboard.writes == [formatted, formatted] && paster.pasted == [safari])
+
+        pasteSettings.plainText = true
+        model.performAlternate()
+        #expect(clipboard.writes.last == .text("hello") && paster.pasted.count == 2)
+        pasteSettings.copyInstead = false
+        #expect(screen.alternateAction?.title == "Copy")
+        model.performAlternate()
+        #expect(clipboard.writes.count == 4 && clipboard.writes.last == .text("hello"))
+        #expect(paster.pasted.count == 2)
+    }
+
+    @Test func commandReturnWithoutATargetDoesNothing() throws {
+        frontApps.current = nil
+        record(["hello"])
+        let screen = try open()
+        #expect(screen.alternateAction == nil)
+        model.performAlternate()
+        #expect(clipboard.writes.isEmpty && dismissals == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func blockedCommandReturnOpensThePrompt(plainText: Bool) throws {
+        permission.isGranted = false
+        pasteSettings.copyInstead = true
+        pasteSettings.plainText = plainText
+        recordFormatted()
+        let screen = try open()
+        let query = plainText ? PasteAccessScreenModel.plainTextQuery : ""
+        #expect(screen.alternateAction?.effect == .pushScreen(.pasteAccess, query: query))
+        model.performAlternate()
+        #expect(model.top is PasteAccessScreenModel)
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty && permission.requests == 0)
+    }
+
+    @Test func pinAndDeleteKeys() throws {
+        record(["a", "b", "c"])
+        let screen = try open()
+        screen.moveSelection(by: 1)
+        #expect(model.performShortcut("p"))
+        #expect(screen.selectedItem?.text == "b" && screen.selectedItem?.pinned == true)
+        #expect(model.performShortcut("p"))
+        #expect(screen.selectedItem?.text == "b" && screen.selectedItem?.pinned == false)
+
+        #expect(model.performShortcut("d", isRepeat: true))
+        #expect(store.history.items.count == 3)
+        #expect(model.performShortcut("d"))
+        #expect(store.history.items.map(\.text) == ["c", "a"] && screen.selectedItem?.text == "a")
+        #expect(model.performShortcut("d"))
+        #expect(store.history.items.map(\.text) == ["c"] && screen.selectedItem?.text == "c")
+        #expect(clipboard.writes.isEmpty && dismissals == 0)
+    }
+
+    @Test func keyEventsReachTheShortcuts() throws {
+        record(["a", "b"])
+        let screen = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        #expect(coordinator.handleKeyEquivalent(try commandReturn(repeated: true)))
+        #expect(clipboard.writes.isEmpty)
+        #expect(coordinator.handleKeyEquivalent(try commandReturn()))
+        #expect(coordinator.handleKeyEquivalent(try commandReturn([.command, .capsLock])))
+        #expect(coordinator.handleKeyEquivalent(try key("\u{3}", [.command, .numericPad], code: 76)))
+        #expect(clipboard.writes.count == 3 && paster.pasted.isEmpty)
+
+        #expect(coordinator.handleKeyEquivalent(try key("p", repeated: true)))
+        #expect(screen.selectedItem?.pinned == false)
+        #expect(coordinator.handleKeyEquivalent(try key("P", [.command, .capsLock])))
+        #expect(screen.selectedItem?.pinned == true)
+
+        #expect(try !coordinator.handleKeyEquivalent(commandReturn([.command, .shift])))
+        #expect(try !coordinator.handleKeyEquivalent(key("P", [.command, .shift])))
+        #expect(try !coordinator.handleKeyEquivalent(key("p", [])))
+        #expect(screen.selectedItem?.pinned == true && clipboard.writes.count == 3)
+
+        #expect(coordinator.handleKeyEquivalent(try key("k")))
+        #expect(model.actionsVisible)
+        for letter in ["c", "v", "x", "a", "z"] {
+            #expect(try !coordinator.handleKeyEquivalent(key(letter)))
+            #expect(!model.performShortcut(letter))
+        }
+        #expect(coordinator.handleKeyEquivalent(try key("k")))
+        for letter in ["c", "v", "x", "a", "z"] {
+            #expect(try !coordinator.handleKeyEquivalent(key(letter)))
+        }
+        #expect(store.history.items.count == 2 && clipboard.writes.count == 3)
+    }
+
+    @Test func noShortcutsWithoutAVisibleClip() throws {
+        record(["hello"])
+        let screen = try open()
+        func nothingWorks() {
+            #expect(screen.alternateAction == nil && screen.shortcuts.isEmpty)
+            model.performAlternate()
+            for letter in ["p", "o", "d"] {
+                #expect(!model.performShortcut(letter))
+            }
+            #expect(!screen.scrollPreview(pages: 1))
+        }
+        model.query = "zzqx"
+        nothingWorks()
+        model.query = ""
+        store.isEnabled = false
+        nothingWorks()
+        screen.perform(command: ClipboardCommand.open)
+        #expect(store.history.items.map(\.text) == ["hello"] && store.history.items.first?.pinned == false)
+        #expect(clipboard.writes.isEmpty && opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func footerContents() throws {
+        record(["plain"])
+        store.record(formatted, source: safari, at: now)
+        let screen = try open()
+        #expect(model.footerPrimaryTitle == "Paste to Safari")
+        #expect(model.footerAlternateTitle == nil)
+        #expect(model.footerShortcuts.map(\.title) == ["Paste Plain Text"])
+
+        pasteSettings.plainText = true
+        #expect(model.footerAlternateTitle == "Copy" && model.footerShortcuts.isEmpty)
+        pasteSettings.plainText = false
+
+        screen.moveSelection(by: 1)
+        #expect(screen.selectedItem?.text == "plain")
+        #expect(model.footerAlternateTitle == "Copy" && model.footerShortcuts.isEmpty)
+        pasteSettings.copyInstead = true
+        #expect(model.footerPrimaryTitle == "Copy to Clipboard" && model.footerAlternateTitle == "Paste")
+        pasteSettings.copyInstead = false
+
+        try openList(selecting: "delete")
+        #expect(model.footerPrimaryTitle == "Delete")
+        #expect(model.footerAlternateTitle == nil && model.footerShortcuts.isEmpty)
+        model.actionsVisible = false
+
+        frontApps.current = nil
+        model.pop()
+        _ = try open()
+        #expect(model.footerPrimaryTitle == "Copy to Clipboard" && model.footerAlternateTitle == nil)
+        #expect(model.footerShortcuts.map(\.title) == ["Copy Plain Text"])
+    }
+
+    @Test func rowsShowTheirKeys() throws {
+        recordFormatted()
+        let screen = try open()
+        let actions = try #require(screen.selectedResult?.actions)
+        let labels = actions.map { "\($0.id): \(model.keyLabel(for: $0) ?? "-")" }
+        #expect(labels == [
+            "paste: -", "copy: Cmd Return", "paste-plain: Shift Return", "copy-plain: -", "pin: Cmd P",
+            "create-snippet: -", "delete: Cmd D", "clear: -", "turn-off: -",
+        ])
+        #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: "Cmd P") == "Pin, Cmd P")
+        #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: nil) == "Pin")
+    }
+
+    @Test func listedRowsRunOnTheirKeys() throws {
+        record(["https://example.com"])
+        recordFormatted()
+        let screen = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        try openList(selecting: "clear")
+        #expect(coordinator.handleKeyEquivalent(try commandReturn()))
+        #expect(clipboard.writes == [formatted] && paster.pasted.isEmpty && !model.actionsVisible)
+
+        try openList(selecting: "clear")
+        #expect(coordinator.handleNewline(event: try shiftReturn()))
+        #expect(clipboard.writes == [formatted, .text("hello")] && paster.pasted == [safari])
+
+        try openList(selecting: "clear")
+        #expect(model.performShortcut("p"))
+        #expect(screen.selectedItem?.pinned == true && store.history.items.count == 2)
+
+        try openList(selecting: "clear")
+        #expect(model.performShortcut("d"))
+        #expect(store.history.items.map(\.text) == ["https://example.com"])
+
+        try openList(selecting: "clear")
+        #expect(model.performShortcut("o"))
+        #expect(opener.batches == [[try #require(URL(string: "https://example.com"))]])
+        #expect(store.history.items.count == 1)
+    }
+
+    @Test func hiddenRowsDoNotRun() throws {
+        recordFormatted()
+        _ = try open()
+        model.actionsVisible = true
+        model.actionQuery = "Del"
+        #expect(model.filteredActions.map(\.id) == ["delete"])
+        model.performAlternate()
+        #expect(!model.performShortcut("p"))
+        #expect(model.actionsVisible)
+        #expect(clipboard.writes.isEmpty && store.history.items.first?.pinned == false)
+
+        #expect(SearchTextField.Coordinator(model: model).handleNewline(event: try shiftReturn()))
+        #expect(store.history.items.isEmpty && clipboard.writes.isEmpty)
+    }
+
+    @Test func shiftReturnWithoutItsRowRunsTheSelectedOne() throws {
+        store.isEnabled = true
+        store.record(.text("hello"), source: nil, at: now - 3)
+        store.record(.image(png: ClipFixture.png(), width: 3, height: 2), source: nil, at: now - 2)
+        store.record(.files(["/tmp/a"]), source: nil, at: now - 1)
+        _ = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        for left in [2, 1, 0] {
+            try openList(selecting: "delete")
+            #expect(coordinator.handleNewline(event: try shiftReturn()))
+            #expect(store.history.items.count == left)
+        }
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty)
+    }
+
+    // MARK: Open
+
+    /// Paths `0...count - 1` in a temp folder; only the first `existing` are there.
+    private func recordFiles(_ count: Int, existing: Int) throws -> [URL] {
+        let folder = clip.directory.deletingLastPathComponent().appendingPathComponent("files", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let urls = (0..<count).map { folder.appendingPathComponent("\($0).txt") }
+        for url in urls.prefix(existing) {
+            try Data().write(to: url)
+        }
+        store.isEnabled = true
+        store.record(.files(urls.map(\.path)), source: nil, at: now)
+        return urls
+    }
+
+    private func openTitle(_ screen: ClipboardScreenModel) -> String? {
+        screen.selectedResult?.actions.first { $0.id == ClipboardCommand.open }?.title
+    }
+
+    @Test func linkOpensInTheBrowser() throws {
+        record(["older", " https://example.com/a?b=c "])
+        let before = store.history
+        let screen = try open()
+        #expect(actionIDs(screen) == [
+            "paste", "copy", "pin", "open", "create-snippet", "delete", "clear", "turn-off",
+        ])
+        #expect(openTitle(screen) == "Open in Browser")
+        #expect(model.performShortcut("o"))
+        #expect(opener.batches.map { $0.map(\.absoluteString) } == [["https://example.com/a?b=c"]])
+        #expect(dismissals == 1 && screen.notice == nil)
+        #expect(clipboard.writes.isEmpty && store.history == before && performer.effects.isEmpty)
+    }
+
+    @Test func textCodeAndColorsDoNotOpen() throws {
+        record(["#123", "func example() {\n    run()\n}", "text"])
+        let screen = try open()
+        for item in store.history.items {
+            screen.select(id: item.id)
+            #expect(openTitle(screen) == nil && !model.performShortcut("o"))
+            screen.perform(command: ClipboardCommand.open)
+        }
+        #expect(opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test(arguments: [1, 3])
+    func existingFilesOpenAtOnce(count: Int) throws {
+        let urls = try recordFiles(count, existing: count)
+        let screen = try open()
+        #expect(openTitle(screen) == (count == 1 ? "Open File" : "Open 3 Files"))
+        #expect(model.performShortcut("o"))
+        #expect(opener.batches.map { $0.map(\.path) } == [urls.map(\.path)])
+        #expect(dismissals == 1 && screen.notice == nil)
+    }
+
+    @Test(arguments: [
+        (12, 12, "This clip has 12 files. Press Cmd O again to open the first 10."),
+        (12, 11, "Only 11 of 12 files still exist. Press Cmd O again to open the first 10."),
+        (12, 2, "Only 2 of 12 files still exist. Press Cmd O again to open those 2."),
+        (3, 1, "Only 1 of 3 files still exists. Press Cmd O again to open it."),
+    ])
+    func openingFewerFilesTakesTwoPresses(count: Int, existing: Int, notice: String) throws {
+        let urls = try recordFiles(count, existing: existing)
+        let screen = try open()
+        #expect(openTitle(screen) == (count == 12 ? "Open First 10 of 12 Files" : "Open 3 Files"))
+        let result = screen.selectedResult
+        #expect(model.performShortcut("o"))
+        #expect(screen.openNotice == notice && screen.notice == notice)
+        #expect(screen.selectedResult == result)
+        #expect(opener.batches.isEmpty && dismissals == 0)
+
+        #expect(model.performShortcut("o"))
+        #expect(opener.batches.map { $0.map(\.path) } == [urls.prefix(min(existing, 10)).map(\.path)])
+        #expect(dismissals == 1 && screen.notice == nil)
+
+        // The confirmation is used up.
+        #expect(model.performShortcut("o"))
+        #expect(screen.notice == notice && opener.batches.count == 1)
+    }
+
+    @Test(arguments: [(1, "This file no longer exists."), (3, "None of these 3 files exist any more.")])
+    func missingFilesKeepThePanel(count: Int, notice: String) throws {
+        _ = try recordFiles(count, existing: 0)
+        let screen = try open()
+        for _ in 0..<2 {
+            #expect(model.performShortcut("o"))
+            #expect(screen.notice == notice)
+        }
+        #expect(opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func filesGoneBeforeTheSecondPress() throws {
+        let urls = try recordFiles(3, existing: 1)
+        let screen = try open()
+        model.performShortcut("o")
+        try FileManager.default.removeItem(at: urls[0])
+        model.performShortcut("o")
+        #expect(screen.notice == "None of these 3 files exist any more.")
+        #expect(opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func changingTheSelectionResetsTheConfirmation() throws {
+        record(["other"])
+        _ = try recordFiles(3, existing: 2)
+        let screen = try open()
+        let id = try #require(screen.selectedItem?.id)
+        let resets: [() -> Void] = [
+            { model.moveSelection(by: 1); model.moveSelection(by: -1) },
+            { screen.select(id: id) },
+            { model.query = "files"; model.query = "" },
+            { screen.setFilter(.files); screen.setFilter(.all) },
+        ]
+        for reset in resets {
+            model.performShortcut("o")
+            #expect(screen.openNotice != nil)
+            reset()
+            #expect(screen.openNotice == nil && screen.selectedItem?.id == id)
+        }
+        model.performShortcut("o")
+        model.moveSelection(by: 1)
+        #expect(screen.openNotice == nil)
+        #expect(opener.batches.isEmpty)
+    }
+
+    private func recordImage() throws -> (png: Data, stored: URL) {
+        let png = ClipFixture.png()
+        store.isEnabled = true
+        store.record(.image(png: png, width: 3, height: 2), source: nil, at: now)
+        return (png, try #require(store.history.items.first.flatMap { store.imageURL(for: $0) }))
+    }
+
+    @Test func imageOpensAsACopy() throws {
+        let image = try recordImage()
+        let screen = try open()
+        #expect(openTitle(screen) == "Open Image")
+        #expect(model.performShortcut("o"))
+        #expect(opener.batches.count == 1 && opener.batches.first?.count == 1)
+        let opened = try #require(opener.batches.first?.first)
+        #expect(opened.deletingLastPathComponent().path == clip.openedImagesDirectory.path)
+        #expect(try Data(contentsOf: opened) == image.png)
+        #expect(try Data(contentsOf: image.stored) == image.png)
+        #expect(dismissals == 1 && screen.notice == nil && clipboard.writes.isEmpty)
+    }
+
+    @Test func missingStoredImageSaysSo() throws {
+        let image = try recordImage()
+        try FileManager.default.removeItem(at: image.stored)
+        let screen = try open()
+        #expect(model.performShortcut("o"))
+        #expect(screen.notice == "This image is no longer on disk, so it cannot be opened.")
+        #expect(opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func failedImageCopySaysSo() throws {
+        let image = try recordImage()
+        try Data("not a folder".utf8).write(to: clip.openedImagesDirectory)
+        let screen = try open()
+        #expect(model.performShortcut("o"))
+        #expect(screen.notice == "Cut and Run could not make a temporary copy of this image to open.")
+        #expect(FileManager.default.fileExists(atPath: image.stored.path))
+        #expect(opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func openingTheScreenSweepsOldCopies() throws {
+        let files = FileManager.default
+        try files.createDirectory(at: clip.openedImagesDirectory, withIntermediateDirectories: true)
+        let old = clip.openedImagesDirectory.appendingPathComponent("Clipboard Image 0123456789ab.png")
+        try Data("old".utf8).write(to: old)
+        try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: old.path)
+        _ = try open()
+        #expect(!files.fileExists(atPath: old.path))
+    }
+
+    // MARK: Page keys and held Return
+
+    @Test func pageKeysScrollThePreview() throws {
+        record(["hello"])
+        let coordinator = SearchTextField.Coordinator(model: model)
+        func press(_ selector: Selector) -> Bool {
+            coordinator.control(NSTextField(), textView: NSTextView(), doCommandBy: selector)
+        }
+        let up = #selector(NSResponder.scrollPageUp(_:))
+        let down = #selector(NSResponder.scrollPageDown(_:))
+        #expect(!press(up) && !press(down))
+
+        let screen = try open()
+        var pages: [Int] = []
+        screen.onScrollPreview = { pages.append($0) }
+        #expect(press(down) && press(up))
+        #expect(pages == [1, -1])
+
+        model.actionsVisible = true
+        #expect(!press(down))
+        model.actionsVisible = false
+        store.isEnabled = false
+        #expect(!press(down))
+        #expect(pages == [1, -1])
+    }
+
+    @Test func heldReturnOnlyTurnsHistoryOn() throws {
+        record(["hello"])
+        store.isEnabled = false
+        _ = try open()
+        let coordinator = SearchTextField.Coordinator(model: model)
+        #expect(coordinator.handleNewline(event: try key("\r", [], code: 36)))
+        for _ in 0..<3 {
+            #expect(coordinator.handleNewline(event: try key("\r", [], repeated: true, code: 36)))
+        }
+        #expect(store.isEnabled)
+        #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty && dismissals == 0)
     }
 
     // MARK: Pin, delete, clear

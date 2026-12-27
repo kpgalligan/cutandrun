@@ -7,14 +7,12 @@ struct ClipboardView: View {
     let model: LauncherModel
     let screen: ClipboardScreenModel
 
-    private static let previewLimit = 2_000
-
     var body: some View {
         if screen.isEnabled {
             VStack(spacing: 0) {
                 filterBar
                 VStack(spacing: 0) {
-                    if let notice = screen.accessNotice {
+                    if let notice = screen.notice {
                         noticeRow(notice)
                     }
                     HStack(spacing: 0) {
@@ -208,16 +206,15 @@ struct ClipboardView: View {
     @ViewBuilder
     private func previewBox(_ item: ClipItem) -> some View {
         switch item.kind {
-        case .text:
-            Text(String(item.text.prefix(Self.previewLimit)))
-                .font(.system(size: Theme.clipProseFontSize))
-                .lineSpacing(6)
-                .foregroundStyle(Theme.primaryText)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-        case .code, .link:
-            monoText(item.text)
-        case .file:
-            monoText(item.filePaths.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n"))
+        case .text, .code, .link, .file:
+            ClipTextPreview(
+                screen: screen,
+                id: item.id,
+                text: item.kind == .file
+                    ? item.filePaths.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")
+                    : item.text,
+                monospaced: item.kind != .text
+            )
         case .color:
             VStack(spacing: 14) {
                 RoundedRectangle(cornerRadius: 8)
@@ -241,13 +238,24 @@ struct ClipboardView: View {
             ClipImagePreview(id: item.id, url: screen.store.imageURL(for: item))
         }
     }
+}
 
-    private func monoText(_ text: String) -> some View {
-        Text(String(text.prefix(Self.previewLimit)))
-            .font(.system(size: Theme.clipMonoFontSize, design: .monospaced))
-            .lineSpacing(5)
-            .foregroundStyle(Theme.primaryText)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+/// The whole text of the selected clip. Connects the screen's Page Up and Page Down to the view.
+private struct ClipTextPreview: NSViewRepresentable {
+    let screen: ClipboardScreenModel
+    let id: UUID
+    let text: String
+    let monospaced: Bool
+
+    func makeNSView(context: Context) -> ClipPreviewScrollView {
+        ClipPreviewScrollView()
+    }
+
+    func updateNSView(_ view: ClipPreviewScrollView, context: Context) {
+        view.show(id: id, text: text, monospaced: monospaced)
+        screen.onScrollPreview = { [weak view] pages in
+            view?.scroll(pages: pages)
+        }
     }
 }
 

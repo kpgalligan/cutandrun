@@ -18,9 +18,9 @@ struct LauncherRootView: View {
             Rectangle().fill(Theme.divider).frame(height: 1)
             FooterBar(
                 screenTitle: model.top.title,
-                primaryTitle: primaryTitle,
-                alternateTitle: alternateTitle,
-                shortcuts: model.top.selectedResult == nil || model.actionsVisible || model.previewURL != nil ? [] : model.top.shortcuts.filter(\.showsHint),
+                primaryTitle: model.footerPrimaryTitle,
+                alternateTitle: model.footerAlternateTitle,
+                shortcuts: model.footerShortcuts,
                 onHint: { model.perform($0) }
             )
         }
@@ -120,7 +120,12 @@ struct LauncherRootView: View {
     @ViewBuilder
     private var actionsOverlay: some View {
         if model.actionsVisible, let result = model.top.selectedResult {
-            ActionsOverlay(result: result, actions: model.filteredActions, selection: model.actionSelection) { action in
+            ActionsOverlay(
+                result: result,
+                actions: model.filteredActions,
+                selection: model.actionSelection,
+                keyLabel: { model.keyLabel(for: $0) }
+            ) { action in
                 guard model.actionsVisible else { return }
                 model.perform(action, on: result)
             }
@@ -131,18 +136,6 @@ struct LauncherRootView: View {
     private var overlayMinimumHeight: CGFloat {
         guard model.actionsVisible, model.top.selectedResult != nil else { return 0 }
         return ActionsOverlay.height(actionCount: model.filteredActions.count) + 16
-    }
-
-    private var primaryTitle: String? {
-        guard model.previewURL == nil, let result = model.top.selectedResult else { return nil }
-        let actions = model.actionsVisible ? model.filteredActions : result.actions
-        let index = model.actionsVisible ? model.actionSelection : 0
-        return actions.indices.contains(index) ? actions[index].title : nil
-    }
-
-    private var alternateTitle: String? {
-        guard !model.actionsVisible, model.previewURL == nil, model.top.selectedResult != nil else { return nil }
-        return model.top.alternateAction?.title
     }
 
     private func activate(_ index: Int, select: () -> Void) {

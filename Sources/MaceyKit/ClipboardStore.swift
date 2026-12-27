@@ -17,6 +17,13 @@ public struct ClipboardUsage: Equatable, Sendable {
 public final class ClipboardStore {
     public nonisolated static let defaultDirectory: URL = AppSupport.directory
         .appendingPathComponent("Clipboard", isDirectory: true)
+    /// Where Open puts the copies of images it hands to other apps, in the user's own temporary folder.
+    public nonisolated static let defaultOpenedImagesDirectory: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("Cut and Run Opened Images", isDirectory: true)
+    /// How long a copy is kept after it was last opened or changed.
+    public static let openedImageLifetime: TimeInterval = 86_400
+    /// How many copies of one image there can be.
+    public static let openedImageNameLimit = 9
     public static let enabledDefaultsKey = "clipboard.enabled"
     public static let maxImageBytes = 10_000_000
     /// The limit for one RTF or HTML format.
@@ -26,11 +33,13 @@ public final class ClipboardStore {
     private static let limitKey = "clipboard.unpinnedLimit"
     private static let imageLimitKey = "clipboard.imageLimitGB"
     private static let exclusionsKey = "clipboard.excludedBundleIDs"
+    private static let openedImagePrefix = "Clipboard Image "
 
     @ObservationIgnored let now: @MainActor () -> Date
     @ObservationIgnored var onCapturePolicyChange: (@MainActor () -> Void)?
     @ObservationIgnored private let imageBytes: @MainActor (ClipboardImageLimit) -> Int
     @ObservationIgnored private let directory: URL
+    @ObservationIgnored private let openedImages: URL
     @ObservationIgnored private let defaults: UserDefaults
 
     public private(set) var history: ClipboardHistory
@@ -49,11 +58,13 @@ public final class ClipboardStore {
         }
     }
 
+    /// Without `openedImages`, a store in another folder than the default keeps its image copies there too.
     public init(
         directory: URL = ClipboardStore.defaultDirectory,
         defaults: UserDefaults = .standard,
         now: @escaping @MainActor () -> Date = { Date() },
-        imageBytes: @escaping @MainActor (ClipboardImageLimit) -> Int = { $0.bytes }
+        imageBytes: @escaping @MainActor (ClipboardImageLimit) -> Int = { $0.bytes },
+        openedImages: URL? = nil
     ) {
         self.now = now
         self.imageBytes = imageBytes
@@ -63,6 +74,11 @@ public final class ClipboardStore {
         let ids = defaults.stringArray(forKey: Self.exclusionsKey) ?? []
         excludedBundleIDs = Set(ids.map(Self.normalizedID).filter { !$0.isEmpty })
         self.directory = directory
+        self.openedImages = openedImages ?? (
+            directory == Self.defaultDirectory
+                ? Self.defaultOpenedImagesDirectory
+                : directory.appendingPathComponent("Opened Images", isDirectory: true)
+        )
         self.defaults = defaults
         self.storedEnabled = defaults.bool(forKey: Self.enabledDefaultsKey)
         let fileURL = directory.appendingPathComponent("history.json")
@@ -276,17 +292,86 @@ public final class ClipboardStore {
 
     public func remove(id: UUID) {
         var candidate = history
-        guard candidate.remove(id: id) != nil else { return }
-        commit(candidate)
+        guard let removed = candidate.remove(id: id) else { return }
+        if commit(candidate) { removeUnchangedCopies(of: [removed]) }
     }
 
     public func clearUnpinned() {
         var candidate = history
         let removed = candidate.removeUnpinned()
-        if !removed.isEmpty { commit(candidate) }
+        if !removed.isEmpty, commit(candidate) { removeUnchangedCopies(of: removed) }
+    }
+
+    // MARK: Opened images
+
+    /// A copy of the image for another app to open, so that app never gets the stored file. A copy that
+    /// was changed is left alone and the next name is used. nil when no copy could be made.
+    public func temporaryImageCopy(for item: ClipItem) -> URL? {
+        sweepOpenedImages()
+        guard let file = item.imageFile, let stored = imageURL(for: item), let data = try? Data(contentsOf: stored)
+        else { return nil }
+        if fileType(openedImages) == nil { try? createDirectory(openedImages) }
+        guard fileType(openedImages) == S_IFDIR else { return nil }
+        for name in Self.openedImageNames(for: file) {
+            let url = openedImages.appendingPathComponent(name)
+            if let info = Self.entry(url) {
+                guard info.st_mode & S_IFMT == S_IFREG, Int(info.st_size) == data.count,
+                      (try? Data(contentsOf: url)) == data else { continue }
+            } else {
+                do {
+                    try data.write(to: url, options: .withoutOverwriting)
+                } catch {
+                    NSLog("Cut and Run: could not copy a clipboard image to open")
+                    return nil
+                }
+            }
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600, .modificationDate: now()], ofItemAtPath: url.path
+            )
+            return url
+        }
+        return nil
+    }
+
+    /// Deletes the copies last opened or changed more than `openedImageLifetime` ago.
+    public func sweepOpenedImages() {
+        guard fileType(openedImages) == S_IFDIR,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: openedImages.path)
+        else { return }
+        let cutoff = now().timeIntervalSince1970 - Self.openedImageLifetime
+        for name in names where name.hasPrefix(Self.openedImagePrefix) && name.hasSuffix(".png") {
+            let url = openedImages.appendingPathComponent(name)
+            guard let info = Self.entry(url), info.st_mode & S_IFMT == S_IFREG,
+                  TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9 < cutoff
+            else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     // MARK: - Private
+
+    private static func openedImageNames(for imageFile: String) -> [String] {
+        let base = openedImagePrefix + imageFile.prefix(12)
+        return (1...openedImageNameLimit).map { $0 == 1 ? "\(base).png" : "\(base) \($0).png" }
+    }
+
+    /// Deletes the copies of deleted images that no clip uses any more. A copy another app changed stays
+    /// until the sweep.
+    private func removeUnchangedCopies(of removed: [ClipItem]) {
+        let files = Set(removed.compactMap(\.imageFile)).subtracting(Self.referencedFiles(history))
+        guard !files.isEmpty, fileType(openedImages) == S_IFDIR,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: openedImages.path)
+        else { return }
+        let listed = Set(names)
+        for file in files {
+            for name in Self.openedImageNames(for: file) where listed.contains(name) {
+                let url = openedImages.appendingPathComponent(name)
+                guard fileType(url) == S_IFREG, let data = try? Data(contentsOf: url),
+                      Self.fileName(for: data, fileExtension: "png") == file else { continue }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
 
     /// nil when `text` is blank or too long to record.
     private func textItem(_ text: String, source: FrontApp?, at date: Date) -> ClipItem? {

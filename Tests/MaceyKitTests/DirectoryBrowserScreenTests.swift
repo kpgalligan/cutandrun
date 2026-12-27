@@ -320,6 +320,54 @@ struct DirectoryBrowserScreenTests {
         #expect(launcher.usage.history.records.isEmpty)
     }
 
+    @Test func keysRunTheirRowsInTheActionList() async throws {
+        let launcher = try launcher()
+        let model = launcher.model
+        model.push(.directoryBrowser, query: "/work")
+        await launcher.browser?.load?.value
+        let docs = Self.entry("/work/docs", folder: true).url
+        let actions = try #require(model.top.selectedResult?.actions)
+        #expect(actions.filter { $0.id == "open" }.map { model.keyLabel(for: $0) } == ["Cmd Return"])
+        #expect(actions.filter { $0.id == "terminal" }.map { model.keyLabel(for: $0) } == ["Cmd T"])
+        #expect(actions.compactMap { model.keyLabel(for: $0) }.count == 2)
+
+        model.actionsVisible = true
+        model.actionQuery = "zzqx"
+        model.performAlternate()
+        #expect(!model.performShortcut("t"))
+        #expect(launcher.performer.effects.isEmpty && model.actionsVisible)
+
+        model.actionQuery = ""
+        model.performAlternate()
+        #expect(launcher.performer.effects == [.open(docs)])
+        model.actionsVisible = true
+        #expect(model.performShortcut("t"))
+        #expect(launcher.performer.effects == [.open(docs), .openInTerminal(docs)])
+        #expect(launcher.dismissals.count == 2)
+    }
+
+    @Test func heldCommandReturnStopsAtTheBrowsedFolder() async throws {
+        let launcher = try launcher()
+        launcher.model.query = "/work/docs"
+        await launcher.model.root.fileLookup?.value
+        let rows = try #require(launcher.model.root.selectedResult?.actions)
+        #expect(rows.filter { launcher.model.keyLabel(for: $0) == "Cmd Return" }.map(\.id) == [SearchResult.browseActionID])
+        let coordinator = SearchTextField.Coordinator(model: launcher.model)
+        func press(repeated: Bool) throws -> Bool {
+            coordinator.handleKeyEquivalent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36
+            )))
+        }
+        #expect(try press(repeated: false))
+        let screen = try #require(launcher.browser)
+        await screen.load?.value
+        #expect(screen.alternateAction != nil)
+        #expect(try press(repeated: true))
+        #expect(launcher.model.top === screen)
+        #expect(launcher.performer.effects.isEmpty && launcher.dismissals.count == 0)
+    }
+
     @Test func shiftTabIsHandledOnlyByTheBrowser() async throws {
         let launcher = try launcher()
         launcher.model.query = "docs"

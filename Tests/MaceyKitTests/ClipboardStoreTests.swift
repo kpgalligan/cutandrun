@@ -82,6 +82,11 @@ struct ClipFixture {
         directory.appendingPathComponent("Formats", isDirectory: true)
     }
 
+    /// Where a store on `directory` puts the images it hands to other apps.
+    var openedImagesDirectory: URL {
+        directory.appendingPathComponent("Opened Images", isDirectory: true)
+    }
+
     /// The names in `Formats/`, sorted; empty when it does not exist.
     var formatFiles: [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: formatsDirectory.path)) ?? []).sorted()
@@ -385,6 +390,202 @@ struct ClipboardStoreTests {
         try files.moveItem(at: fixture.imagesDirectory, to: moved)
         try files.createSymbolicLink(at: fixture.imagesDirectory, withDestinationURL: moved)
         #expect(ClipboardStore.usage(of: fixture.directory).imageBytes == 0)
+    }
+
+    // MARK: Opened images
+
+    private var openedFiles: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: fixture.openedImagesDirectory.path)) ?? []).sorted()
+    }
+
+    private func copyName(_ png: Data, _ number: Int = 1) -> String {
+        "Clipboard Image \(ClipFixture.sha(png).prefix(12))\(number == 1 ? "" : " \(number)").png"
+    }
+
+    private func recordImage(_ png: Data, in store: ClipboardStore, at date: Date) throws -> ClipItem {
+        store.isEnabled = true
+        store.record(.image(png: png, width: 3, height: 2), source: nil, at: date)
+        return try #require(store.history.items.first { $0.imageFile == ClipFixture.sha(png) + ".png" })
+    }
+
+    private func mode(_ url: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+    }
+
+    private func setDate(_ date: Date, of url: URL) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    @Test func openedImagesAreKeptInTheTemporaryFolder() {
+        let folder = ClipboardStore.defaultOpenedImagesDirectory.path
+        #expect(folder.hasPrefix(FileManager.default.temporaryDirectory.path))
+        #expect(!folder.hasPrefix(ClipboardStore.defaultDirectory.path))
+    }
+
+    @Test func imageCopyIsPrivateAndReused() throws {
+        let store = makeStore()
+        let png = ClipFixture.png()
+        let item = try recordImage(png, in: store, at: now)
+        let copy = try #require(store.temporaryImageCopy(for: item))
+        #expect(copy == fixture.openedImagesDirectory.appendingPathComponent(copyName(png)))
+        #expect(try Data(contentsOf: copy) == png)
+        #expect(try mode(copy) == 0o600 && mode(fixture.openedImagesDirectory) == 0o700)
+
+        try setDate(now - 3_600, of: copy)
+        #expect(store.temporaryImageCopy(for: item) == copy)
+        #expect(openedFiles == [copyName(png)])
+        #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.modificationDate] as? Date == now)
+    }
+
+    @Test func changedCopyIsNeverOverwritten() throws {
+        let store = makeStore()
+        let png = ClipFixture.png()
+        let item = try recordImage(png, in: store, at: now)
+        let first = try #require(store.temporaryImageCopy(for: item))
+        let edited = Data("edited".utf8)
+        try edited.write(to: first)
+        try setDate(now, of: first)
+        let second = try #require(store.temporaryImageCopy(for: item))
+        #expect(second.lastPathComponent == copyName(png, 2))
+        #expect(try Data(contentsOf: first) == edited && Data(contentsOf: second) == png)
+
+        for number in 1...ClipboardStore.openedImageNameLimit {
+            let url = fixture.openedImagesDirectory.appendingPathComponent(copyName(png, number))
+            try edited.write(to: url)
+            try setDate(now, of: url)
+        }
+        #expect(store.temporaryImageCopy(for: item) == nil)
+        #expect(openedFiles.count == ClipboardStore.openedImageNameLimit)
+    }
+
+    @Test func noCopyThroughASymlinkOrWithoutTheImage() throws {
+        let files = FileManager.default
+        let store = makeStore()
+        let item = try recordImage(ClipFixture.png(), in: store, at: now)
+        let outside = fixture.directory.appendingPathComponent("outside")
+        try files.createDirectory(at: outside, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: fixture.openedImagesDirectory, withDestinationURL: outside)
+        #expect(store.temporaryImageCopy(for: item) == nil)
+        #expect(try files.contentsOfDirectory(atPath: outside.path).isEmpty)
+
+        try files.removeItem(at: fixture.openedImagesDirectory)
+        try files.removeItem(at: try #require(store.imageURL(for: item)))
+        #expect(store.temporaryImageCopy(for: item) == nil)
+    }
+
+    @Test func deleteRemovesOnlyUnchangedCopies() throws {
+        let store = makeStore()
+        let png = ClipFixture.png()
+        let item = try recordImage(png, in: store, at: now)
+        let first = try #require(store.temporaryImageCopy(for: item))
+        try Data("edited".utf8).write(to: first)
+        try setDate(now, of: first)
+        _ = store.temporaryImageCopy(for: item)
+        #expect(openedFiles.count == 2)
+        store.remove(id: item.id)
+        #expect(store.history.items.isEmpty)
+        #expect(openedFiles == [copyName(png)])
+    }
+
+    @Test func clearRemovesTheCopiesOfClearedImages() throws {
+        let store = makeStore()
+        let kept = ClipFixture.png()
+        let cleared = ClipFixture.png(width: 5)
+        let changed = ClipFixture.png(width: 7)
+        let pinned = try recordImage(kept, in: store, at: now)
+        store.setPinned(true, id: pinned.id)
+        for png in [kept, cleared, changed] {
+            let item = try recordImage(png, in: store, at: now)
+            let copy = try #require(store.temporaryImageCopy(for: item))
+            if png == changed {
+                try Data("edited".utf8).write(to: copy)
+                try setDate(now, of: copy)
+            }
+        }
+        #expect(openedFiles.count == 3)
+        store.clearUnpinned()
+        #expect(store.history.items.map(\.id) == [pinned.id])
+        #expect(openedFiles == [copyName(kept), copyName(changed)].sorted())
+    }
+
+    @Test func deleteWorksWithoutACopiesFolder() throws {
+        let store = makeStore()
+        let item = try recordImage(ClipFixture.png(), in: store, at: now)
+        try Data("not a folder".utf8).write(to: fixture.openedImagesDirectory)
+        store.remove(id: item.id)
+        #expect(store.history.items.isEmpty)
+        _ = try recordImage(ClipFixture.png(), in: store, at: now)
+        store.clearUnpinned()
+        #expect(store.history.items.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: fixture.openedImagesDirectory.path))
+    }
+
+    @Test func limitsKeepTheCopies() throws {
+        let store = ClipboardStore(
+            directory: fixture.directory, defaults: fixture.defaults, now: { now },
+            imageBytes: { $0 == .oneGB ? 0 : $0.bytes }
+        )
+        store.setLimit(.twentyFiveHundred)
+        store.setImageLimit(.fiveGB)
+        let first = ClipFixture.png()
+        _ = store.temporaryImageCopy(for: try recordImage(first, in: store, at: now - 10_000))
+        for index in 0..<ClipboardLimit.oneThousand.rawValue {
+            store.record(.text("item \(index)"), source: nil, at: now - 9_000 + Double(index))
+        }
+        store.setLimit(.oneThousand)
+        #expect(!store.history.items.contains { $0.kind == .image })
+        #expect(openedFiles == [copyName(first)])
+
+        let second = ClipFixture.png(width: 5)
+        let removed = try recordImage(second, in: store, at: now)
+        _ = store.temporaryImageCopy(for: removed)
+        // The newest image always stays.
+        _ = try recordImage(ClipFixture.png(width: 7), in: store, at: now + 1)
+        store.setImageLimit(.oneGB)
+        #expect(!store.history.items.contains { $0.id == removed.id })
+        #expect(openedFiles == [copyName(first), copyName(second)].sorted())
+    }
+
+    @Test func sweepRemovesOnlyOldCopies() throws {
+        let files = FileManager.default
+        let folder = fixture.openedImagesDirectory
+        let store = makeStore()
+        let old = try recordImage(ClipFixture.png(), in: store, at: now)
+        let reopened = try recordImage(ClipFixture.png(width: 5), in: store, at: now)
+        let edited = try recordImage(ClipFixture.png(width: 7), in: store, at: now)
+        store.sweepOpenedImages()
+        #expect(!files.fileExists(atPath: folder.path))
+        let oldCopy = try #require(store.temporaryImageCopy(for: old))
+        let reopenedCopy = try #require(store.temporaryImageCopy(for: reopened))
+        let editedCopy = try #require(store.temporaryImageCopy(for: edited))
+        let other = folder.appendingPathComponent("notes.png")
+        try Data("other".utf8).write(to: other)
+        let subfolder = folder.appendingPathComponent("Clipboard Image folder.png")
+        try files.createDirectory(at: subfolder, withIntermediateDirectories: false)
+        let link = folder.appendingPathComponent("Clipboard Image link.png")
+        try files.createSymbolicLink(at: link, withDestinationURL: other)
+        for url in [other, subfolder] {
+            try setDate(now - 1_000_000, of: url)
+        }
+
+        let middle = ClipboardStore(
+            directory: fixture.directory, defaults: fixture.defaults, now: { now + 43_200 }
+        )
+        #expect(middle.temporaryImageCopy(for: reopened) == reopenedCopy)
+        try Data("edited".utf8).write(to: editedCopy)
+        try setDate(now + 43_200, of: editedCopy)
+
+        let lifetime = ClipboardStore.openedImageLifetime
+        let atLimit = ClipboardStore(directory: fixture.directory, defaults: fixture.defaults, now: { now + lifetime })
+        atLimit.sweepOpenedImages()
+        #expect(files.fileExists(atPath: oldCopy.path))
+
+        let later = ClipboardStore(directory: fixture.directory, defaults: fixture.defaults, now: { now + lifetime + 60 })
+        later.sweepOpenedImages()
+        #expect(!files.fileExists(atPath: oldCopy.path))
+        #expect(openedFiles == [
+            reopenedCopy, editedCopy, other, subfolder, link,
+        ].map(\.lastPathComponent).sorted())
     }
 
     // MARK: Watcher

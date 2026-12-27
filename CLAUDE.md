@@ -36,6 +36,8 @@ Change app target settings and Info.plist keys in `project.yml`, never in the ge
 - `.screenCommand` / `.dismissingCommand` go to the top screen's `perform(command:)` (the latter then hides the panel). Neither records usage.
 - Everything else goes to `ActionPerforming` (`SystemActionPerformer`), records usage (which boosts ranking) and dismisses.
 
+With the Cmd K list open, a key runs the row that shows it (`LauncherModel.keyLabel(for:)`), whatever row is selected. A key no listed row shows does nothing, except Shift Return, which is then Return. Repeats of Cmd Return and Cmd-letter shortcuts do nothing.
+
 Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `CommandCatalog.all`, the `makeScreen` switch in `AppDelegate`, and the `as?` chain in `LauncherRootView.screenBody`. A missing case in the last two fails silently (no push, or an empty body). Screens with their own text fields also need handling in `Views/SearchField.swift`.
 
 `PanelController` hosts the SwiftUI root in a non-activating `NSPanel`, resizes it to the height the view reports, and hides it on losing key focus. Hiding or re-showing pops to the root and calls `teardown()` on removed screens.
@@ -46,6 +48,8 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Cut and Run must ignore its own side effects: pasteboard writes carry `SystemClipboard.ownWriteType` so clipboard history skips them, and posted key events carry `SystemPaster.syntheticEventTag` so `SnippetExpander` treats them as word boundaries. Any new pasteboard write or synthetic event needs the same marker.
 - Copies marked concealed, transient or auto-generated are never recorded.
 - RTF and HTML copied beside text are opaque bytes: store and write them back unchanged, and never pass them to `NSAttributedString`, WebKit or any other parser. Previews show the plain text.
+- Open on an image clip hands other apps a copy in `ClipboardStore.defaultOpenedImagesDirectory`, never the stored file. Delete and Clear Unpinned History remove a clip's unchanged copies. A copy another app changed is never overwritten and goes only in the sweep, a day after its last open or change.
+- The clip preview (`ClipPreviewScrollView`) is a TextKit 2 `NSTextView`. Never read its `layoutManager`: that switches it to TextKit 1.
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
 - Clipboard history limits: the history size (1,000 unpinned clips by default), 25 MB of unpinned text and the image limit (1 GB of unpinned images by default). Limits remove clips only on a new copy or a confirmed smaller limit, never at launch or when Settings opens.
 - Clipboard search must list exactly what `range(of:options: .caseInsensitive)` finds. The byte scan in `ClipNeedle` decides only ASCII text between ASCII neighbours.

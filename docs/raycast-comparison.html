@@ -19,10 +19,10 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
 <p><strong>124 workflows reviewed</strong> · 20 present · 45 partial · 59 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, four workflows moved out of Missing and four moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
 <p>Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.</p>
-<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. The first is done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
+<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. The first two are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
 
-<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. The first priority is done and the rest are future work.</p>
+<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. The first two priorities are done and the rest are future work.</p>
 <table>
 <thead>
 <tr>
@@ -39,7 +39,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>2</td>
-<td><a href="#clipboard-history">Reach and keep more clips</a></td>
+<td><a href="#clipboard-history">Reach and keep more clips</a> (done)</td>
 <td>Copy, pin, delete or open a clip with one shortcut. Keep 1,000 clips or choose more, and see how much space history uses.</td>
 </tr>
 <tr>
@@ -74,7 +74,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 31 catalog entries include 17 layouts, nine screens, three system commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting and a larger history. With those changes, 623 Swift tests passed in 40 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 31 catalog entries include 17 layouts, nine screens, three system commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts and the scrolling preview. With those changes, 666 Swift tests passed in 41 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -309,7 +309,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Type to filter actions, drill into groups and configure an item inline.</td>
-<td>Open ⌘K and type to filter actions by title. Escape returns to the query. Actions remain flat and shortcut recording opens Settings.</td>
+<td>Open ⌘K and type to filter actions by title. Rows show their shortcuts, which also work while the list is open. Escape returns to the query. Actions remain flat and shortcut recording opens Settings.</td>
 </tr>
 <tr>
 <td>★ Run secondary actions</td>
@@ -663,7 +663,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Search, preview, pin, copy, paste into the active app and delete individual entries.</td>
-<td>Opt in first. The list groups pins and recent days, merges duplicates, previews contents and shows source and time. Paste needs Accessibility, and without it a prompt explains how to allow it or switch to copying. Copy is available separately.</td>
+<td>Opt in first. The list groups pins and recent days, merges duplicates and shows source and time. The preview scrolls through the whole clip with Page Up and Page Down. Paste needs Accessibility, and without it a prompt explains how to allow it or switch to copying. ⌘Return copies, ⌘P pins, ⌘D deletes and ⌘O opens a web link, files or a temporary copy of an image.</td>
 </tr>
 <tr>
 <td>★ Filter by kind</td>

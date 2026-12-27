@@ -501,6 +501,24 @@ struct ClipboardHistoryTests {
         }
     }
 
+    @Test func webURLOfLinks() {
+        func url(_ text: String, _ kind: ClipKind = .link) -> String? {
+            ClipItem(kind: kind, text: text, copiedAt: now).webURL?.absoluteString
+        }
+        #expect(url("http://example.com") == "http://example.com")
+        #expect(url("HTTPS://Example.com/a?b=c#d") == "HTTPS://Example.com/a?b=c#d")
+        #expect(url(" \n https://example.com/a \n") == "https://example.com/a")
+        for text in [
+            "ftp://example.com", "mailto:a@example.com", "file:///etc/hosts", "https://", "https:///path",
+            "https://example.com/a b", "example.com", "",
+        ] {
+            #expect(url(text) == nil)
+        }
+        for kind in ClipKind.allCases where kind != .link {
+            #expect(url("https://example.com", kind) == nil)
+        }
+    }
+
     @Test func formattingDetailRow() {
         func row(_ rtf: String?, _ html: String?) -> ClipDetail? {
             formatted("a", rtf: rtf, html: html, at: now).details(now: now, calendar: calendar).last

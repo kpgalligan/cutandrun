@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Cmd K list of a result's actions, with its own selection highlight.
 struct ActionsOverlay: View {
-    static let width: CGFloat = 280
+    static let width: CGFloat = 340
     static let padding: CGFloat = 6
     static let headerHeight: CGFloat = 26
     static let rowHeight: CGFloat = 32
@@ -11,10 +11,16 @@ struct ActionsOverlay: View {
     let result: SearchResult
     let actions: [ResultAction]
     let selection: Int
+    /// The key that performs an action, nil when it has none.
+    let keyLabel: (ResultAction) -> String?
     let onPerform: (ResultAction) -> Void
 
     static func height(actionCount: Int) -> CGFloat {
         padding * 2 + headerHeight + CGFloat(max(1, actionCount)) * rowHeight
+    }
+
+    static func accessibilityLabel(title: String, key: String?) -> String {
+        key.map { "\(title), \($0)" } ?? title
     }
 
     var body: some View {
@@ -33,19 +39,30 @@ struct ActionsOverlay: View {
                     .frame(height: Self.rowHeight)
             }
             ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
-                Text(action.title)
-                    .font(.system(size: Theme.rowTitleFontSize, weight: .medium))
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: Self.rowHeight)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(index == selection ? Theme.accent : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture { onPerform(action) }
+                let key = keyLabel(action)
+                HStack(spacing: 10) {
+                    Text(action.title)
+                        .font(.system(size: Theme.rowTitleFontSize, weight: .medium))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let key {
+                        Keycap(label: key, selected: index == selection)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: Self.rowHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(index == selection ? Theme.accent : Color.clear)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture { onPerform(action) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.accessibilityLabel(title: action.title, key: key))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onPerform(action) }
             }
         }
         .padding(Self.padding)
