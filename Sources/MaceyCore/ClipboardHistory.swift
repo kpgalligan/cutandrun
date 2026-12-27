@@ -8,6 +8,26 @@ public enum ClipboardRetention: Int, CaseIterable, Sendable {
     case ninetyDays = 90
 }
 
+/// How many unpinned clips are kept.
+public enum ClipboardLimit: Int, CaseIterable, Sendable {
+    case oneThousand = 1_000
+    case twentyFiveHundred = 2_500
+    case fiveThousand = 5_000
+
+    public static let `default`: ClipboardLimit = .oneThousand
+}
+
+/// How many GB of unpinned images are kept.
+public enum ClipboardImageLimit: Int, CaseIterable, Sendable {
+    case oneGB = 1
+    case fiveGB = 5
+    case tenGB = 10
+
+    public static let `default`: ClipboardImageLimit = .oneGB
+
+    public var bytes: Int { rawValue * 1_000_000_000 }
+}
+
 public enum ClipKind: String, Codable, Hashable, CaseIterable, Sendable {
     case text
     case code
@@ -188,11 +208,32 @@ extension ClipItem {
             let abbreviated = (first as NSString).abbreviatingWithTildeInPath
             return paths.count > 1 ? "\(abbreviated) and \(paths.count - 1) more" : abbreviated
         default:
-            let collapsed = text
-                .split(whereSeparator: { $0.isWhitespace })
-                .joined(separator: " ")
-            return String(collapsed.prefix(Self.rowTitleLimit))
+            return collapsedPrefix(Self.rowTitleLimit)
         }
+    }
+
+    /// The first `limit` characters of `text` with each whitespace run as one space and none leading or
+    /// trailing. Reads no further than it needs to.
+    private func collapsedPrefix(_ limit: Int) -> String {
+        var collapsed = ""
+        var appended = 0
+        var spacePending = false
+        for character in text {
+            if character.isWhitespace {
+                spacePending = !collapsed.isEmpty
+                continue
+            }
+            if spacePending {
+                collapsed.append(" ")
+                appended += 1
+                spacePending = false
+            }
+            collapsed.append(character)
+            appended += 1
+            // A combining mark joins the space before it, so the string can be shorter than `appended`.
+            if appended > limit, collapsed.count > limit { break }
+        }
+        return String(collapsed.prefix(limit))
     }
 
     public var filePaths: [String] {
@@ -270,6 +311,33 @@ private enum ClipDay {
     }
 }
 
+/// Sorts many dates into days, reading the calendar only once.
+private struct ClipDays {
+    private let now: Date
+    private let calendar: Calendar
+    private let intervals: (today: DateInterval, yesterday: DateInterval)?
+
+    init(now: Date, calendar: Calendar) {
+        self.now = now
+        self.calendar = calendar
+        if let today = calendar.dateInterval(of: .day, for: now),
+           let dayBefore = calendar.date(byAdding: .day, value: -1, to: now),
+           let yesterday = calendar.dateInterval(of: .day, for: dayBefore) {
+            intervals = (today, yesterday)
+        } else {
+            intervals = nil
+        }
+    }
+
+    func day(of date: Date) -> ClipDay {
+        guard let intervals else { return ClipDay(of: date, now: now, calendar: calendar) }
+        // `DateInterval.contains` includes the end, which is the next day's midnight.
+        if date >= intervals.today.start, date < intervals.today.end { return .today }
+        if date >= intervals.yesterday.start, date < intervals.yesterday.end { return .yesterday }
+        return .earlier
+    }
+}
+
 public enum ClipClassifier {
     public static let codeBundleIDs: Set<String> = [
         "com.apple.dt.Xcode",
@@ -338,9 +406,113 @@ public enum ClipClassifier {
     }
 }
 
-/// Recorded copies, newest first. Holds at most `unpinnedLimit` unpinned items.
+/// A search query, matched as `range(of:options: .caseInsensitive)` matches it but faster on ASCII text.
+private struct ClipNeedle {
+    private let text: String
+    /// The query's bytes with A-Z as a-z; nil when every field must go to `range(of:)`.
+    private let folded: [UInt8]?
+
+    /// `text` must not be empty.
+    init(_ text: String) {
+        self.text = text
+        let bytes = Array(text.utf8)
+        folded = bytes.allSatisfy { $0 < 0x80 && $0 != 0x0A && $0 != 0x0D } ? bytes.map(Self.fold) : nil
+    }
+
+    func matches(_ field: String) -> Bool {
+        guard let folded else { return found(in: field) }
+        var field = field
+        return field.withUTF8 { bytes in
+            var hasNonASCII = false
+            return Self.asciiMatch(folded, in: bytes, hasNonASCII: &hasNonASCII)
+                || (hasNonASCII && matchesNearNonASCII(bytes, folded: folded))
+        }
+    }
+
+    private func found(in field: String) -> Bool {
+        field.range(of: text, options: .caseInsensitive) != nil
+    }
+
+    private static func fold(_ byte: UInt8) -> UInt8 {
+        byte >= 0x41 && byte <= 0x5A ? byte + 0x20 : byte
+    }
+
+    /// Whether `needle` occurs between ASCII neighbours or the field's edges. `hasNonASCII` is complete
+    /// only when the result is false.
+    private static func asciiMatch(
+        _ needle: [UInt8], in bytes: UnsafeBufferPointer<UInt8>, hasNonASCII: inout Bool
+    ) -> Bool {
+        let first = needle[0]
+        for index in bytes.indices {
+            let byte = bytes[index]
+            if byte >= 0x80 {
+                hasNonASCII = true
+                continue
+            }
+            let end = index + needle.count
+            guard fold(byte) == first, end <= bytes.count else { continue }
+            var matched = 1
+            while matched < needle.count, fold(bytes[index + matched]) == needle[matched] {
+                matched += 1
+            }
+            if matched == needle.count,
+               index == 0 || bytes[index - 1] < 0x80,
+               end == bytes.count || bytes[end] < 0x80 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Hands every non-ASCII run to `range(of:)` with `reach` bytes either side, enough to hold any match
+    /// that touches it. Case folding, ligatures and combining marks are judged there, never here.
+    ///
+    /// A match that touches a run lies inside it or takes in an ASCII byte next to it, which must then be
+    /// in the needle. A run with neither is skipped, which is most of them.
+    private func matchesNearNonASCII(_ bytes: UnsafeBufferPointer<UInt8>, folded: [UInt8]) -> Bool {
+        let reach = folded.count + 1
+        var index = 0
+        while index < bytes.count {
+            guard bytes[index] >= 0x80 else {
+                index += 1
+                continue
+            }
+            var runEnd = index + 1
+            while runEnd < bytes.count, bytes[runEnd] >= 0x80 { runEnd += 1 }
+            let run = UnsafeBufferPointer(rebasing: bytes[index..<runEnd])
+            guard (index > 0 && folded.contains(Self.fold(bytes[index - 1])))
+                || (runEnd < bytes.count && folded.contains(Self.fold(bytes[runEnd])))
+                || found(in: String(decoding: run, as: UTF8.self))
+            else {
+                index = runEnd
+                continue
+            }
+            var start = max(0, index - reach)
+            // Never begin inside an earlier run that was skipped.
+            while start > 0, bytes[start] >= 0x80 { start -= 1 }
+            var last = index
+            // Runs whose windows overlap share one.
+            while index < bytes.count, index <= last + 2 * reach {
+                if bytes[index] >= 0x80 { last = index }
+                index += 1
+            }
+            var end = min(bytes.count, last + 1 + reach)
+            // CR LF is one character, so neither edge may split it.
+            if start > 0, bytes[start - 1] == 0x0D, bytes[start] == 0x0A { start -= 1 }
+            if end < bytes.count, bytes[end - 1] == 0x0D, bytes[end] == 0x0A { end += 1 }
+            let window = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<end]), as: UTF8.self)
+            if found(in: window) { return true }
+            index = end
+        }
+        return false
+    }
+}
+
+/// Recorded copies, newest first. `insert` keeps the unpinned items within a count and a text budget.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
-    public static let unpinnedLimit = 200
+    public static let unpinnedLimit = ClipboardLimit.default.rawValue
+    /// UTF-8 bytes of unpinned `text`.
+    public static let textBudgetBytes = 25_000_000
     public static let maxTextLength = 100_000
 
     public private(set) var items: [ClipItem]
@@ -351,9 +523,13 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
 
     /// Puts `item` first, merging it with an earlier copy of the same content. The merged item keeps
     /// only the earlier id and pin, so formatting the new copy lacks is gone.
-    /// Returns the unpinned items dropped to stay within the limit.
+    /// Returns the unpinned items dropped to stay within the limits.
     @discardableResult
-    public mutating func insert(_ item: ClipItem) -> [ClipItem] {
+    public mutating func insert(
+        _ item: ClipItem,
+        unpinnedLimit: Int = ClipboardHistory.unpinnedLimit,
+        textBudget: Int = ClipboardHistory.textBudgetBytes
+    ) -> [ClipItem] {
         var item = item
         if let index = items.firstIndex(where: { $0.contentKey == item.contentKey }) {
             let existing = items.remove(at: index)
@@ -373,17 +549,61 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         }
         items.insert(item, at: 0)
 
-        var evicted: [ClipItem] = []
-        var unpinned = items.filter { !$0.pinned }.count
+        return trim(unpinnedLimit: unpinnedLimit, textBudget: textBudget)
+    }
+
+    /// Removes the oldest unpinned items beyond `unpinnedLimit`, then the oldest with text until unpinned
+    /// text is within `textBudget` bytes. The newest unpinned item always stays. Returns what it removed.
+    @discardableResult
+    public mutating func trim(unpinnedLimit: Int, textBudget: Int) -> [ClipItem] {
+        guard let newest = items.firstIndex(where: { !$0.pinned }) else { return [] }
+        var removed: [ClipItem] = []
+
+        var excess = overflow(unpinnedLimit: unpinnedLimit)
         var index = items.count - 1
-        while unpinned > Self.unpinnedLimit, index >= 0 {
+        while excess > 0, index > newest {
             if !items[index].pinned {
-                evicted.append(items.remove(at: index))
-                unpinned -= 1
+                removed.append(items.remove(at: index))
+                excess -= 1
             }
             index -= 1
         }
-        return evicted
+
+        var textBytes = items.reduce(0) { $1.pinned ? $0 : $0 + $1.text.utf8.count }
+        index = items.count - 1
+        while textBytes > textBudget, index > newest {
+            if !items[index].pinned, !items[index].text.isEmpty {
+                let item = items.remove(at: index)
+                textBytes -= item.text.utf8.count
+                removed.append(item)
+            }
+            index -= 1
+        }
+        return removed
+    }
+
+    /// The number of unpinned items beyond `unpinnedLimit`.
+    public func overflow(unpinnedLimit: Int) -> Int {
+        max(0, items.reduce(0) { $1.pinned ? $0 : $0 + 1 } - unpinnedLimit)
+    }
+
+    /// Removes the oldest unpinned images until the rest take at most `budget` bytes by `size`. The newest
+    /// unpinned image always stays. Returns what it removed.
+    @discardableResult
+    public mutating func removeImages(overBudget budget: Int, size: (ClipItem) -> Int) -> [ClipItem] {
+        let images = items.filter { !$0.pinned && $0.kind == .image }
+        let sizes = images.map(size)
+        var total = sizes.reduce(0, +)
+        var removed: [ClipItem] = []
+        for index in images.indices.dropFirst().reversed() where total > budget {
+            total -= sizes[index]
+            removed.append(images[index])
+        }
+        if !removed.isEmpty {
+            let ids = Set(removed.map(\.id))
+            items.removeAll { ids.contains($0.id) }
+        }
+        return removed
     }
 
     @discardableResult
@@ -429,14 +649,16 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
 
     /// `Pinned`, then the unpinned items by day: `Today`, `Yesterday`, `Earlier`. Empty sections are left out.
     public func sections(query: String, filter: ClipFilter, now: Date, calendar: Calendar) -> [ClipSection] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needle = trimmed.isEmpty ? nil : ClipNeedle(trimmed)
         let kept = items.filter { item in
             guard filter.matches(item.kind) else { return false }
-            guard !needle.isEmpty else { return true }
-            return item.text.range(of: needle, options: .caseInsensitive) != nil
-                || (item.sourceApp?.range(of: needle, options: .caseInsensitive) != nil)
-                || item.kind.label.range(of: needle, options: .caseInsensitive) != nil
+            guard let needle else { return true }
+            return needle.matches(item.text)
+                || item.sourceApp.map(needle.matches) == true
+                || needle.matches(item.kind.label)
         }
+        let days = ClipDays(now: now, calendar: calendar)
 
         var pinned: [ClipItem] = []
         var today: [ClipItem] = []
@@ -447,7 +669,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 pinned.append(item)
                 continue
             }
-            switch ClipDay(of: item.copiedAt, now: now, calendar: calendar) {
+            switch days.day(of: item.copiedAt) {
             case .today: today.append(item)
             case .yesterday: yesterday.append(item)
             case .earlier: earlier.append(item)

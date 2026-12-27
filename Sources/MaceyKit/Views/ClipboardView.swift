@@ -41,7 +41,7 @@ struct ClipboardView: View {
             Text("Clipboard history is off")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
-            Text("Cut and Run keeps up to 200 unpinned copies when history is on. Your retention setting still applies while recording is off. Pins survive expiry. Copies marked as passwords are skipped.")
+            Text("Cut and Run keeps up to \(screen.store.limit.rawValue.formatted()) unpinned copies when history is on. Your retention setting still applies while recording is off. Pins survive expiry. Copies marked as passwords are skipped.")
                 .font(.system(size: Theme.captionFontSize))
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -131,7 +131,7 @@ struct ClipboardView: View {
             let selectedID = screen.selectedItem?.id
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(sections, id: \.title) { section in
                             SectionHeader(title: section.title)
                             ForEach(section.items) { item in

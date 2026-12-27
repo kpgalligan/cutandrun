@@ -121,7 +121,202 @@ struct ClipboardHistoryTests {
         #expect(history.items.filter { !$0.pinned }.count == ClipboardHistory.unpinnedLimit)
     }
 
+    // MARK: Limits
+
+    @Test func limitChoices() {
+        #expect(ClipboardLimit.allCases.map(\.rawValue) == [1_000, 2_500, 5_000])
+        #expect(ClipboardLimit.default == .oneThousand)
+        #expect(ClipboardHistory.unpinnedLimit == ClipboardLimit.default.rawValue)
+        #expect(ClipboardImageLimit.allCases.map(\.rawValue) == [1, 5, 10])
+        #expect(ClipboardImageLimit.default == .oneGB)
+        #expect(ClipboardImageLimit.allCases.map(\.bytes) == [1_000_000_000, 5_000_000_000, 10_000_000_000])
+    }
+
+    private func image(_ name: String, at date: Date, pinned: Bool = false) -> ClipItem {
+        ClipItem(kind: .image, text: "", imageFile: name, copiedAt: date, pinned: pinned)
+    }
+
+    /// Inserts `items` oldest first, without limits.
+    private func history(_ items: [ClipItem]) -> ClipboardHistory {
+        var history = ClipboardHistory()
+        for item in items { history.insert(item, unpinnedLimit: .max, textBudget: .max) }
+        return history
+    }
+
+    @Test func insertKeepsToASmallLimit() {
+        var history = history([text("pinned", at: now, pinned: true), text("a", at: now), text("b", at: now)])
+        #expect(history.insert(text("c", at: now), unpinnedLimit: 2).map(\.text) == ["a"])
+        #expect(history.insert(text("d", at: now), unpinnedLimit: 1).map(\.text) == ["b", "c"])
+        #expect(history.items.map(\.text) == ["d", "pinned"])
+    }
+
+    @Test func textBudgetRemovesTheOldestUnpinnedText() {
+        var history = history([
+            text(String(repeating: "p", count: 100), at: now, pinned: true),
+            image("old.png", at: now),
+            text("aaaa", at: now),
+            text("bbbb", at: now),
+        ])
+        // Four bytes in two characters: the budget counts UTF-8 bytes.
+        #expect(history.insert(text("éé", at: now), textBudget: 12).isEmpty)
+        #expect(history.insert(text("c", at: now), textBudget: 12).map(\.text) == ["aaaa"])
+        #expect(history.items.contains { $0.imageFile == "old.png" })
+        #expect(history.items.contains { $0.pinned })
+
+        // The newest stays even when it is over the budget on its own.
+        #expect(history.insert(text("too long", at: now), textBudget: 3).map(\.text) == ["bbbb", "éé", "c"])
+        #expect(history.items.map(\.kind) == [.text, .image, .text])
+        #expect(history.items.first?.text == "too long")
+    }
+
+    @Test func trimCountsFirstThenText() {
+        let items = [
+            text("one", at: now), image("a.png", at: now), text("pin", at: now, pinned: true),
+            text("two", at: now), image("b.png", at: now), text("three", at: now), text("four", at: now),
+        ]
+        var history = history(items)
+        let before = history
+        #expect(history.overflow(unpinnedLimit: 4) == 2)
+        #expect(history.overflow(unpinnedLimit: 6) == 0)
+        #expect(history.overflow(unpinnedLimit: 100) == 0)
+        #expect(history.trim(unpinnedLimit: 6, textBudget: .max).isEmpty)
+        #expect(history == before)
+
+        #expect(history.trim(unpinnedLimit: 4, textBudget: 9) == [items[0], items[1], items[3]])
+        #expect(history.items == [items[6], items[5], items[4], items[2]])
+        #expect(history.trim(unpinnedLimit: 0, textBudget: 0) == [items[4], items[5]])
+        #expect(history.items == [items[6], items[2]])
+    }
+
+    @Test func removeImagesTakesTheOldestUnpinned() {
+        let items = [
+            image("pin.png", at: now, pinned: true), text("old", at: now), image("a.png", at: now),
+            image("b.png", at: now), text("new", at: now), image("c.png", at: now),
+        ]
+        var history = history(items)
+        #expect(history.removeImages(overBudget: 30, size: { _ in 10 }).isEmpty)
+        #expect(history.items.count == 6)
+        #expect(history.removeImages(overBudget: 29, size: { _ in 10 }) == [items[2]])
+        #expect(history.removeImages(overBudget: 0, size: { _ in 10 }) == [items[3]])
+        #expect(history.items == [items[5], items[4], items[1], items[0]])
+    }
+
+    // MARK: Search
+
+    private func containsAsFoundation(_ field: String, _ needle: String) -> Bool {
+        field.range(of: needle, options: .caseInsensitive) != nil
+    }
+
+    /// The ids `range(of:options: .caseInsensitive)` finds in the three searched fields.
+    private func reference(_ history: ClipboardHistory, _ query: String) -> Set<UUID> {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Set(history.items.filter { item in
+            needle.isEmpty || containsAsFoundation(item.text, needle)
+                || item.sourceApp.map { containsAsFoundation($0, needle) } == true
+                || containsAsFoundation(item.kind.label, needle)
+        }.map(\.id))
+    }
+
+    private func listed(_ history: ClipboardHistory, _ query: String) -> Set<UUID> {
+        Set(history.sections(query: query, filter: .all, now: now, calendar: calendar).flatMap(\.items).map(\.id))
+    }
+
+    private func scalars(_ text: String) -> String {
+        text.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+    }
+
+    @Test(arguments: [
+        ("\u{FB01}le name", "file"), ("the o\u{FB03}ce", "office"), ("Hauptstra\u{DF}e 5", "strasse"),
+        ("\u{17F}top", "stop"), ("300 \u{212A}", "k"), ("STRASSE", "stra\u{DF}e"), ("office", "o\u{FB03}ce"),
+        ("\u{FC}ber", "\u{DC}BER"), ("cafe\u{301}", "cafe"), ("caf\u{E9}", "cafe"), ("1\u{FE0F}\u{20E3}", "1"),
+        ("A\u{FE0F}", "a"), ("ok \u{1F44D}\u{1F3FD} done", "done"), ("a\r\nb", "a\rb"),
+    ])
+    func searchAgreesWithFoundation(clip: String, query: String) {
+        for history in [history([text(clip, at: now)]), history([text("x", at: now, app: clip)])] {
+            #expect(listed(history, query) == reference(history, query))
+        }
+    }
+
+    @Test func searchFindsLigaturesAndSharpS() {
+        let history = history([text("\u{FB01}le name", at: now), text("STRASSE", at: now), text("other", at: now)])
+        func texts(_ query: String) -> [String] {
+            history.sections(query: query, filter: .all, now: now, calendar: calendar).flatMap(\.items).map(\.text)
+        }
+        #expect(texts("file") == ["\u{FB01}le name"])
+        #expect(texts("stra\u{DF}e") == ["STRASSE"])
+    }
+
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+
+        /// SplitMix64.
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return value ^ (value >> 31)
+        }
+    }
+
+    @Test func generatedSearchesAgreeWithFoundation() {
+        let ascii = "stfilkeaSTFILKEA1;` \t".map(String.init) + ["\r", "\n", "\r\n"]
+        let other = [
+            "\u{DF}", "\u{1E9E}", "\u{17F}", "\u{212A}", "\u{FB00}", "\u{FB01}", "\u{FB02}", "\u{FB03}", "\u{FB04}",
+            "\u{FB05}", "\u{FB06}", "\u{E9}", "\u{C9}", "\u{301}", "\u{303}", "\u{FE0F}", "\u{20E3}", "\u{200D}",
+            "\u{1F44D}", "\u{1F3FD}", "\u{130}", "\u{131}", "\u{37E}", "\u{1FEF}", "\u{600}", "\u{AD}", "\u{2019}",
+            "\u{2014}", "\u{A0}",
+        ]
+        var random = SeededGenerator(state: 42)
+        func generated(_ length: ClosedRange<Int>, otherPercent: Int) -> String {
+            (0..<Int.random(in: length, using: &random)).map { _ in
+                let pieces = Int.random(in: 0..<100, using: &random) < otherPercent ? other : ascii
+                return pieces.randomElement(using: &random)!
+            }.joined()
+        }
+        let clips = (0..<200).map { generated(0...40, otherPercent: [0, 5, 20, 60][$0 % 4]) }
+        let history = history(clips.map { text($0, at: now) })
+        let queries = (0..<200).map { index -> String in
+            switch index % 4 {
+            case 0, 1:
+                return generated(1...4, otherPercent: 0)
+            case 2:
+                let scalars = Array(clips.randomElement(using: &random)!.unicodeScalars)
+                guard !scalars.isEmpty else { return "a" }
+                let start = Int.random(in: scalars.indices, using: &random)
+                let end = min(scalars.count, start + Int.random(in: 1...6, using: &random))
+                var cut = String.UnicodeScalarView()
+                cut.append(contentsOf: scalars[start..<end])
+                return String(cut).lowercased()
+            default:
+                return generated(1...4, otherPercent: 50)
+            }
+        }
+        var partial = 0
+        for query in queries {
+            let expected = reference(history, query)
+            if !expected.isEmpty, expected.count < history.items.count { partial += 1 }
+            let found = listed(history, query)
+            #expect(found == expected, "query \(scalars(query))")
+        }
+        #expect(partial > 50)
+    }
+
     // MARK: Sections
+
+    @Test func dayBoundaries() {
+        let midnight = now - 8 * 3_600
+        let history = history([
+            text("before midnight", at: midnight - 1), text("midnight", at: midnight),
+            text("tomorrow", at: midnight + day), text("yesterday's midnight", at: midnight - day),
+            text("two days ago", at: midnight - day - 1),
+        ])
+        let sections = history.sections(query: "", filter: .all, now: now, calendar: calendar)
+        #expect(sections.map(\.title) == ["Today", "Yesterday", "Earlier"])
+        #expect(sections.map { $0.items.map(\.text) } == [
+            ["midnight"], ["yesterday's midnight", "before midnight"], ["two days ago", "tomorrow"],
+        ])
+    }
 
     private func sampleHistory() -> ClipboardHistory {
         var history = ClipboardHistory()
@@ -176,6 +371,24 @@ struct ClipboardHistoryTests {
 
         let image = ClipItem(kind: .image, text: "", imageFile: "x.png", pixelWidth: 1440, pixelHeight: 900, copiedAt: now)
         #expect(image.rowTitle == "Image 1440 x 900")
+    }
+
+    @Test func rowTitleReadsOnlyWhatItNeeds() {
+        func whole(_ text: String) -> String {
+            String(text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(120))
+        }
+        let exact = String(repeating: "ab ", count: 39) + "abc"
+        #expect(exact.count == 120)
+        #expect(text(exact, at: now).rowTitle == exact)
+        #expect(text(exact + " \n", at: now).rowTitle == exact)
+        #expect(text(String(repeating: " ", count: 500) + "late text", at: now).rowTitle == "late text")
+        let long = String(String(repeating: "word \n\t", count: 20_000).prefix(100_000))
+        #expect(long.count == 100_000)
+        // A combining mark after a line break joins the space that replaces the break.
+        let marks = String(repeating: "\n\u{301}", count: 300)
+        for value in [exact + "x", long, marks, "", " \n "] {
+            #expect(text(value, at: now).rowTitle == whole(value))
+        }
     }
 
     @Test func timeAndColorLabels() {

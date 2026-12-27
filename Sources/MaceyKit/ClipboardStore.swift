@@ -4,6 +4,12 @@ import Foundation
 import MaceyCore
 import Observation
 
+/// Bytes the clipboard folder takes on disk: everything in it, and the images alone.
+public struct ClipboardUsage: Equatable, Sendable {
+    public let totalBytes: Int
+    public let imageBytes: Int
+}
+
 /// Persists `ClipboardHistory` as JSON, written atomically after every change, with images as
 /// PNG files and copied RTF and HTML beside it. Records nothing while clipboard history is off.
 @MainActor
@@ -17,14 +23,21 @@ public final class ClipboardStore {
     public static let maxFormatBytes = 2_000_000
 
     private static let retentionKey = "clipboard.retentionDays"
+    private static let limitKey = "clipboard.unpinnedLimit"
+    private static let imageLimitKey = "clipboard.imageLimitGB"
     private static let exclusionsKey = "clipboard.excludedBundleIDs"
 
     @ObservationIgnored let now: @MainActor () -> Date
     @ObservationIgnored var onCapturePolicyChange: (@MainActor () -> Void)?
+    @ObservationIgnored private let imageBytes: @MainActor (ClipboardImageLimit) -> Int
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let defaults: UserDefaults
 
     public private(set) var history: ClipboardHistory
+    /// Goes up by one with every saved change to `history`.
+    public private(set) var revision = 0
+    public private(set) var limit: ClipboardLimit
+    public private(set) var imageLimit: ClipboardImageLimit
     private var storedEnabled: Bool
 
     public private(set) var excludedBundleIDs: Set<String>
@@ -39,9 +52,13 @@ public final class ClipboardStore {
     public init(
         directory: URL = ClipboardStore.defaultDirectory,
         defaults: UserDefaults = .standard,
-        now: @escaping @MainActor () -> Date = { Date() }
+        now: @escaping @MainActor () -> Date = { Date() },
+        imageBytes: @escaping @MainActor (ClipboardImageLimit) -> Int = { $0.bytes }
     ) {
         self.now = now
+        self.imageBytes = imageBytes
+        limit = ClipboardLimit(rawValue: defaults.integer(forKey: Self.limitKey)) ?? .default
+        imageLimit = ClipboardImageLimit(rawValue: defaults.integer(forKey: Self.imageLimitKey)) ?? .default
         retention = ClipboardRetention(rawValue: defaults.integer(forKey: Self.retentionKey)) ?? .noAgeLimit
         let ids = defaults.stringArray(forKey: Self.exclusionsKey) ?? []
         excludedBundleIDs = Set(ids.map(Self.normalizedID).filter { !$0.isEmpty })
@@ -98,6 +115,73 @@ public final class ClipboardStore {
         if !removed.isEmpty { commit(candidate) }
     }
 
+    // MARK: Limits
+
+    /// The number of clips `setLimit(limit)` would remove now.
+    public func overflow(for limit: ClipboardLimit) -> Int {
+        var candidate = history
+        return candidate.trim(unpinnedLimit: limit.rawValue, textBudget: .max).count
+    }
+
+    /// The number of images `setImageLimit(limit)` would remove now.
+    public func imageOverflow(for limit: ClipboardImageLimit) -> Int {
+        var candidate = history
+        return removeImages(from: &candidate, over: limit).count
+    }
+
+    /// Removes the oldest unpinned clips beyond `limit` at once.
+    public func setLimit(_ limit: ClipboardLimit) {
+        self.limit = limit
+        defaults.set(limit.rawValue, forKey: Self.limitKey)
+        var candidate = history
+        let removed = candidate.trim(unpinnedLimit: limit.rawValue, textBudget: .max)
+        if !removed.isEmpty { commit(candidate) }
+    }
+
+    /// Removes the oldest unpinned images beyond `limit` at once.
+    public func setImageLimit(_ limit: ClipboardImageLimit) {
+        imageLimit = limit
+        defaults.set(limit.rawValue, forKey: Self.imageLimitKey)
+        var candidate = history
+        let removed = removeImages(from: &candidate, over: limit)
+        if !removed.isEmpty { commit(candidate) }
+    }
+
+    private func removeImages(from candidate: inout ClipboardHistory, over limit: ClipboardImageLimit) -> [ClipItem] {
+        candidate.removeImages(overBudget: imageBytes(limit)) { item in
+            imageURL(for: item).flatMap { Self.entry($0) }.map { Int($0.st_size) } ?? 0
+        }
+    }
+
+    // MARK: Space used
+
+    public func measureUsage() async -> ClipboardUsage {
+        let directory = directory
+        return await Task.detached { Self.usage(of: directory) }.value
+    }
+
+    /// Adds up the regular files in the clipboard folder, `Images/` and `Formats/`.
+    public nonisolated static func usage(of directory: URL) -> ClipboardUsage {
+        func bytes(in folder: URL) -> Int {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.reduce(0) { total, name in
+                guard let info = entry(folder.appendingPathComponent(name)), info.st_mode & S_IFMT == S_IFREG
+                else { return total }
+                return total + Int(info.st_size)
+            }
+        }
+        func subfolderBytes(_ name: String) -> Int {
+            let folder = directory.appendingPathComponent(name, isDirectory: true)
+            guard let info = entry(folder), info.st_mode & S_IFMT == S_IFDIR else { return 0 }
+            return bytes(in: folder)
+        }
+        let images = subfolderBytes("Images")
+        return ClipboardUsage(
+            totalBytes: bytes(in: directory) + images + subfolderBytes("Formats"),
+            imageBytes: images
+        )
+    }
+
     private var historyURL: URL {
         directory.appendingPathComponent("history.json")
     }
@@ -146,7 +230,8 @@ public final class ClipboardStore {
             )
         }
         var candidate = history
-        candidate.insert(item)
+        candidate.insert(item, unpinnedLimit: limit.rawValue)
+        if item.kind == .image { _ = removeImages(from: &candidate, over: imageLimit) }
         _ = candidate.removeExpired(retention: retention, now: now())
         commit(candidate, created: created)
     }
@@ -252,10 +337,13 @@ public final class ClipboardStore {
     }
 
     /// Inspect the directory entry itself, including dangling symlinks.
-    private func fileType(_ url: URL) -> mode_t? {
+    private nonisolated static func entry(_ url: URL) -> stat? {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
-        return info.st_mode & S_IFMT
+        return lstat(url.path, &info) == 0 ? info : nil
+    }
+
+    private func fileType(_ url: URL) -> mode_t? {
+        Self.entry(url).map { $0.st_mode & S_IFMT }
     }
 
     private func regularFile(named name: String, fileExtension: String, in folder: URL) -> URL? {
@@ -292,6 +380,7 @@ public final class ClipboardStore {
         }
         let previous = Self.referencedFiles(history)
         history = candidate
+        revision += 1
         deleteUnreferencedFiles(previous.union(created))
         return true
     }

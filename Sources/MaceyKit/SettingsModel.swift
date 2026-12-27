@@ -26,6 +26,12 @@ public struct HotKeyConflict: Equatable, Sendable {
     public let holder: HotKeyAction
 }
 
+/// A smaller clipboard limit waiting for an answer, with the number of clips it would remove.
+public enum PendingClipboardChange: Equatable, Sendable {
+    case historySize(ClipboardLimit, removes: Int)
+    case imageLimit(ClipboardImageLimit, removes: Int)
+}
+
 /// State behind the Settings window. Reads the Keychain, the Accessibility state and macOS's shortcuts
 /// only from `reload()` and user actions.
 @MainActor
@@ -301,6 +307,71 @@ public final class SettingsModel {
     public var clipboardRetention: ClipboardRetention {
         get { clipboardStore.retention }
         set { clipboardStore.retention = newValue }
+    }
+
+    public var clipboardLimit: ClipboardLimit {
+        clipboardStore.limit
+    }
+
+    public var clipboardImageLimit: ClipboardImageLimit {
+        clipboardStore.imageLimit
+    }
+
+    public private(set) var pendingClipboardChange: PendingClipboardChange?
+
+    /// Applies `limit`, or asks first through `pendingClipboardChange` when it would remove clips.
+    public func chooseClipboardLimit(_ limit: ClipboardLimit) {
+        guard limit != clipboardLimit else { return }
+        let removes = clipboardStore.overflow(for: limit)
+        if removes == 0 {
+            clipboardStore.setLimit(limit)
+        } else {
+            pendingClipboardChange = .historySize(limit, removes: removes)
+        }
+    }
+
+    /// Applies `limit`, or asks first through `pendingClipboardChange` when it would remove images.
+    public func chooseClipboardImageLimit(_ limit: ClipboardImageLimit) {
+        guard limit != clipboardImageLimit else { return }
+        let removes = clipboardStore.imageOverflow(for: limit)
+        if removes == 0 {
+            clipboardStore.setImageLimit(limit)
+        } else {
+            pendingClipboardChange = .imageLimit(limit, removes: removes)
+        }
+    }
+
+    public func confirmClipboardChange() {
+        switch pendingClipboardChange {
+        case .historySize(let limit, _): clipboardStore.setLimit(limit)
+        case .imageLimit(let limit, _): clipboardStore.setImageLimit(limit)
+        case nil: return
+        }
+        pendingClipboardChange = nil
+    }
+
+    public func cancelClipboardChange() {
+        pendingClipboardChange = nil
+    }
+
+    public var clipboardCounts: (total: Int, pinned: Int) {
+        let items = clipboardStore.history.items
+        return (items.count, items.filter(\.pinned).count)
+    }
+
+    /// Changes with every saved change to the clipboard history.
+    public var clipboardRevision: Int {
+        clipboardStore.revision
+    }
+
+    /// nil until first measured.
+    public private(set) var clipboardUsage: ClipboardUsage?
+
+    public func refreshClipboardUsage() async {
+        let usage = await clipboardStore.measureUsage()
+        // A cancelled measurement can finish after the one that replaced it.
+        guard !Task.isCancelled else { return }
+        clipboardUsage = usage
     }
 
     public var excludedBundleIDs: [String] {

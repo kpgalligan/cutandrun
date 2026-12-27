@@ -47,6 +47,8 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Copies marked concealed, transient or auto-generated are never recorded.
 - RTF and HTML copied beside text are opaque bytes: store and write them back unchanged, and never pass them to `NSAttributedString`, WebKit or any other parser. Previews show the plain text.
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
+- Clipboard history limits: the history size (1,000 unpinned clips by default), 25 MB of unpinned text and the image limit (1 GB of unpinned images by default). Limits remove clips only on a new copy or a confirmed smaller limit, never at launch or when Settings opens.
+- Clipboard search must list exactly what `range(of:options: .caseInsensitive)` finds. The byte scan in `ClipNeedle` decides only ASCII text between ASCII neighbours.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
 - Switch Windows lists and controls other apps' windows through `WindowListing`, implemented by `SystemWindowAccess`. `AXUIElementSetMessagingTimeout` applies only to the exact element object it is called on, so set it on every element before messaging it, and never change the process-wide timeout.

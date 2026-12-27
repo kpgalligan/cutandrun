@@ -428,6 +428,7 @@ struct SystemShortcutReaderTests {
 @MainActor
 struct SettingsModelTests {
     let clips = ClipFixture()
+    let clipboardStore: ClipboardStore
     let snippets: SnippetFixture
     let snippetStore: SnippetStore
     let defaults: UserDefaults
@@ -466,9 +467,14 @@ struct SettingsModelTests {
             retryInterval: 0
         )
         let keyboardSettingsOpens = self.keyboardSettingsOpens
+        // 1 GB holds two of the test images and 5 GB all of them.
+        let unit = 2 * (Self.pngs.map(\.count).max() ?? 0)
+        clipboardStore = ClipboardStore(
+            directory: clips.directory, defaults: clips.defaults, imageBytes: { $0.rawValue * unit }
+        )
         model = SettingsModel(
             hotKeys: hotKeys,
-            clipboardStore: ClipboardStore(directory: clips.directory, defaults: clips.defaults),
+            clipboardStore: clipboardStore,
             snippetStore: snippetStore,
             expander: expander,
             permission: permission,
@@ -840,6 +846,94 @@ struct SettingsModelTests {
         #expect(model.excludedBundleIDs == ["a.app"])
         clips.defaults.set(5, forKey: "clipboard.retentionDays")
         #expect(ClipboardStore(directory: clips.directory, defaults: clips.defaults).retention == .noAgeLimit)
+    }
+
+    // MARK: Clipboard limits
+
+    /// PNGs of nearly the same size with different bytes.
+    private static let pngs = (3...6).map { ClipFixture.png(width: $0) }
+
+    private func recordImages(_ range: Range<Int>) {
+        for index in range {
+            clipboardStore.record(
+                .image(png: Self.pngs[index], width: index + 3, height: 2), source: nil, at: SnippetFixture.now
+            )
+        }
+    }
+
+    @Test func historySizeAsksOnlyBeforeRemoving() {
+        clipboardStore.isEnabled = true
+        #expect(model.clipboardLimit == .oneThousand)
+        model.chooseClipboardLimit(.fiveThousand)
+        #expect(model.clipboardLimit == .fiveThousand && model.pendingClipboardChange == nil)
+        model.chooseClipboardLimit(.twentyFiveHundred)
+        #expect(model.clipboardLimit == .twentyFiveHundred && model.pendingClipboardChange == nil)
+
+        for index in 0..<1_002 {
+            clipboardStore.record(.text("clip \(index)"), source: nil, at: SnippetFixture.now)
+        }
+        let before = clipboardStore.history
+        model.chooseClipboardLimit(.twentyFiveHundred)
+        #expect(model.pendingClipboardChange == nil)
+        model.chooseClipboardLimit(.oneThousand)
+        #expect(model.pendingClipboardChange == .historySize(.oneThousand, removes: 2))
+        #expect(model.clipboardLimit == .twentyFiveHundred && clipboardStore.history == before)
+
+        model.cancelClipboardChange()
+        #expect(model.pendingClipboardChange == nil)
+        #expect(model.clipboardLimit == .twentyFiveHundred && clipboardStore.history == before)
+        model.confirmClipboardChange()
+        #expect(model.clipboardLimit == .twentyFiveHundred && clipboardStore.history == before)
+
+        model.chooseClipboardLimit(.oneThousand)
+        model.confirmClipboardChange()
+        #expect(model.pendingClipboardChange == nil && model.clipboardLimit == .oneThousand)
+        #expect(clipboardStore.history.items == Array(before.items.dropLast(2)))
+        #expect(clips.defaults.integer(forKey: "clipboard.unpinnedLimit") == 1_000)
+    }
+
+    @Test func imageLimitAsksOnlyBeforeRemoving() {
+        clipboardStore.isEnabled = true
+        #expect(model.clipboardImageLimit == .oneGB)
+        recordImages(0..<2)
+        model.chooseClipboardImageLimit(.fiveGB)
+        #expect(model.clipboardImageLimit == .fiveGB && model.pendingClipboardChange == nil)
+        model.chooseClipboardImageLimit(.oneGB)
+        #expect(model.clipboardImageLimit == .oneGB && model.pendingClipboardChange == nil)
+        model.chooseClipboardImageLimit(.fiveGB)
+
+        recordImages(2..<4)
+        let before = clipboardStore.history
+        #expect(before.items.count == 4)
+        model.chooseClipboardImageLimit(.oneGB)
+        #expect(model.pendingClipboardChange == .imageLimit(.oneGB, removes: 2))
+        #expect(model.clipboardImageLimit == .fiveGB && clipboardStore.history == before)
+
+        model.cancelClipboardChange()
+        #expect(model.pendingClipboardChange == nil)
+        #expect(model.clipboardImageLimit == .fiveGB && clipboardStore.history == before)
+
+        model.chooseClipboardImageLimit(.oneGB)
+        model.confirmClipboardChange()
+        #expect(model.pendingClipboardChange == nil && model.clipboardImageLimit == .oneGB)
+        #expect(clipboardStore.history.items == Array(before.items.prefix(2)))
+        #expect(clips.defaults.integer(forKey: "clipboard.imageLimitGB") == 1)
+    }
+
+    @Test func clipboardCountsAndUsage() async throws {
+        #expect(model.clipboardUsage == nil)
+        #expect(model.clipboardCounts == (0, 0))
+        clipboardStore.isEnabled = true
+        clipboardStore.record(.text("hello"), source: nil, at: SnippetFixture.now)
+        clipboardStore.setPinned(true, id: try #require(clipboardStore.history.items.first?.id))
+        recordImages(0..<1)
+        #expect(model.clipboardCounts == (2, 1))
+        #expect(model.clipboardRevision == 3)
+
+        await model.refreshClipboardUsage()
+        let history = try Data(contentsOf: clips.directory.appendingPathComponent("history.json")).count
+        let image = Self.pngs[0].count
+        #expect(model.clipboardUsage == ClipboardUsage(totalBytes: history + image, imageBytes: image))
     }
 
     @Test func importReviewRechecksLiveLibraryAndPreservesDraft() throws {

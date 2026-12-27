@@ -91,7 +91,7 @@ struct SettingsView: View {
                         Text(retentionLabel(retention)).tag(retention)
                     }
                 }
-                caption("History holds up to 200 unpinned copies. Shorter retention immediately removes older copies even when recording is off. Pins survive expiry.")
+                clipboardLimits
                 HStack {
                     Text("Excluded apps")
                     Spacer()
@@ -140,6 +140,90 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: model.clipboardRevision) {
+            if model.clipboardUsage != nil {
+                try? await Task.sleep(for: .seconds(0.5))
+                guard !Task.isCancelled else { return }
+            }
+            await model.refreshClipboardUsage()
+        }
+        // Only the buttons clear the pending change, so Remove still finds it if the alert closes first.
+        .alert(
+            clipboardAlertTitle,
+            isPresented: Binding(get: { model.pendingClipboardChange != nil }, set: { _ in }),
+            presenting: model.pendingClipboardChange
+        ) { _ in
+            Button("Remove", role: .destructive) { model.confirmClipboardChange() }
+            Button("Cancel", role: .cancel) { model.cancelClipboardChange() }
+        } message: { change in
+            Text(clipboardAlertMessage(change))
+        }
+    }
+
+    // MARK: Clipboard limits
+
+    @ViewBuilder
+    private var clipboardLimits: some View {
+        let limit = model.clipboardLimit.rawValue.formatted()
+        let counts = model.clipboardCounts
+        Picker("History size", selection: Binding(
+            get: { model.clipboardLimit },
+            set: { model.chooseClipboardLimit($0) }
+        )) {
+            ForEach(ClipboardLimit.allCases, id: \.self) { limit in
+                Text("\(limit.rawValue.formatted()) copies").tag(limit)
+            }
+        }
+        Picker("Image limit", selection: Binding(
+            get: { model.clipboardImageLimit },
+            set: { model.chooseClipboardImageLimit($0) }
+        )) {
+            ForEach(ClipboardImageLimit.allCases, id: \.self) { limit in
+                Text("\(limit.rawValue) GB").tag(limit)
+            }
+        }
+        caption("History keeps up to \(limit) unpinned copies and 25 MB of unpinned text. A new copy past either removes the oldest unpinned copies. Shorter retention immediately removes older copies even when recording is off. Pins survive expiry.")
+        caption("Unpinned images are kept up to \(model.clipboardImageLimit.rawValue) GB. A new image past that removes the oldest unpinned images. Pinned images are never removed and do not count.")
+        LabeledContent("Stored") {
+            Text("\(counts.total.formatted()) copies, \(counts.pinned.formatted()) pinned")
+        }
+        LabeledContent("Space used") {
+            Text(spaceUsed)
+        }
+    }
+
+    private var spaceUsed: String {
+        guard let usage = model.clipboardUsage else { return "Measuring…" }
+        func label(_ bytes: Int) -> String {
+            ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        }
+        return "\(label(usage.totalBytes)), images \(label(usage.imageBytes))"
+    }
+
+    private var clipboardAlertTitle: String {
+        switch model.pendingClipboardChange {
+        case .historySize(_, let removes):
+            return removes == 1
+                ? "Remove the oldest unpinned copy?"
+                : "Remove the \(removes.formatted()) oldest unpinned copies?"
+        case .imageLimit(_, let removes):
+            return removes == 1
+                ? "Remove the oldest unpinned image?"
+                : "Remove the \(removes.formatted()) oldest unpinned images?"
+        case nil:
+            return ""
+        }
+    }
+
+    private func clipboardAlertMessage(_ change: PendingClipboardChange) -> String {
+        switch change {
+        case .historySize(let limit, let removes):
+            return "A history size of \(limit.rawValue.formatted()) copies removes \(removes == 1 ? "it" : "them") now. "
+                + "Pinned copies stay. This cannot be undone."
+        case .imageLimit(let limit, let removes):
+            return "An image limit of \(limit.rawValue) GB removes \(removes == 1 ? "it" : "them") now. "
+                + "Pinned images stay. This cannot be undone."
+        }
     }
 
     private func paste(_ paste: PasteSettings) -> some View {

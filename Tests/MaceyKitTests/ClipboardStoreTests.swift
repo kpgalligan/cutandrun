@@ -195,6 +195,198 @@ struct ClipboardStoreTests {
         #expect(makeStore().history.items.map(\.text) == ["keep"])
     }
 
+    // MARK: Limits
+
+    /// PNGs of nearly the same size with different bytes.
+    private static let pngs = (3...8).map { ClipFixture.png(width: $0) }
+
+    /// A store that is on and whose image limits hold two and ten of `pngs`.
+    private func smallImageStore() -> ClipboardStore {
+        let unit = 2 * (Self.pngs.map(\.count).max() ?? 0)
+        let store = ClipboardStore(
+            directory: fixture.directory, defaults: fixture.defaults, now: { now }, imageBytes: { $0.rawValue * unit }
+        )
+        store.isEnabled = true
+        return store
+    }
+
+    private func imageName(_ index: Int) -> String {
+        ClipFixture.sha(Self.pngs[index]) + ".png"
+    }
+
+    private var imageFiles: Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: fixture.imagesDirectory.path)) ?? [])
+    }
+
+    private func recordImage(_ index: Int, in store: ClipboardStore) {
+        store.record(.image(png: Self.pngs[index], width: index + 3, height: 2), source: nil, at: now)
+    }
+
+    @Test func limitsDefaultAndPersist() {
+        let store = makeStore()
+        #expect(store.limit == .oneThousand && store.imageLimit == .oneGB)
+        store.setLimit(.fiveThousand)
+        store.setImageLimit(.tenGB)
+        #expect(fixture.defaults.integer(forKey: "clipboard.unpinnedLimit") == 5_000)
+        #expect(fixture.defaults.integer(forKey: "clipboard.imageLimitGB") == 10)
+        #expect(makeStore().limit == .fiveThousand && makeStore().imageLimit == .tenGB)
+        fixture.defaults.set(200, forKey: "clipboard.unpinnedLimit")
+        fixture.defaults.set(2, forKey: "clipboard.imageLimitGB")
+        #expect(makeStore().limit == .oneThousand && makeStore().imageLimit == .oneGB)
+    }
+
+    @Test func fullOldHistoryGrows() throws {
+        let clips = (0..<200).map { index in
+            let id = "00000000-0000-0000-0000-" + String(format: "%012d", index)
+            return #"{"id":"\#(id)","kind":"text","text":"clip \#(index)","copiedAt":\#(821_692_800 - index),"pinned":false}"#
+        }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try Data(#"{"items":[\#(clips.joined(separator: ","))]}"#.utf8)
+            .write(to: fixture.directory.appendingPathComponent("history.json"))
+        let store = enabledStore()
+        #expect(store.history.items.count == 200)
+        store.record(.text("new"), source: nil, at: now)
+        #expect(store.history.items.count == 201)
+        #expect(store.history.items.last?.text == "clip 199")
+    }
+
+    @Test func smallerLimitDeletesTheOldestWithTheirFiles() throws {
+        let files = FileManager.default
+        let png = Self.pngs[0]
+        // Newest first: 1,000 that fit, then a pin and the three oldest unpinned clips.
+        var items = (0..<1_000).map { ClipItem(kind: .text, text: "clip \($0)", copiedAt: now) }
+        items.append(ClipItem(kind: .text, text: "pin", copiedAt: now, pinned: true))
+        items.append(ClipItem(kind: .image, text: "", imageFile: imageName(0), copiedAt: now))
+        items.append(ClipItem(kind: .text, text: "formatted", rtfFile: rtfName, htmlFile: htmlName, copiedAt: now))
+        items.append(ClipItem(kind: .text, text: "oldest", copiedAt: now))
+        for folder in [fixture.imagesDirectory, fixture.formatsDirectory] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try png.write(to: fixture.imagesDirectory.appendingPathComponent(imageName(0)))
+        try rtf.write(to: fixture.formatsDirectory.appendingPathComponent(rtfName))
+        try html.write(to: fixture.formatsDirectory.appendingPathComponent(htmlName))
+        try JSONEncoder().encode(["items": items]).write(to: fixture.directory.appendingPathComponent("history.json"))
+        fixture.defaults.set(2_500, forKey: "clipboard.unpinnedLimit")
+
+        let store = makeStore()
+        store.setLimit(.fiveThousand)
+        #expect(store.history.items == items)
+        #expect(store.overflow(for: .oneThousand) == 3 && store.overflow(for: .twentyFiveHundred) == 0)
+        #expect(store.history.items == items && store.revision == 0)
+        #expect(imageFiles.count == 1 && fixture.formatFiles.count == 2)
+
+        store.setLimit(.oneThousand)
+        #expect(store.history.items == Array(items.prefix(1_001)))
+        #expect(imageFiles.isEmpty && fixture.formatFiles.isEmpty)
+        #expect(makeStore().history == store.history)
+    }
+
+    @Test func newImageRemovesTheOldestUnpinnedImage() throws {
+        let store = smallImageStore()
+        recordImage(0, in: store)
+        store.setPinned(true, id: try #require(store.history.items.first?.id))
+        for index in 1...2 { recordImage(index, in: store) }
+        #expect(imageFiles == Set((0...2).map(imageName)))
+
+        recordImage(3, in: store)
+        #expect(store.history.items.map(\.imageFile) == [3, 2, 0].map(imageName))
+        #expect(imageFiles == Set([0, 2, 3].map(imageName)))
+        #expect(makeStore().history == store.history)
+    }
+
+    @Test func imageLimitChangesRemoveOnlyWhatIsOver() throws {
+        let store = smallImageStore()
+        store.setImageLimit(.fiveGB)
+        store.record(.text("old"), source: nil, at: now)
+        for index in 0...3 { recordImage(index, in: store) }
+        #expect(store.imageOverflow(for: .oneGB) == 2 && store.imageOverflow(for: .tenGB) == 0)
+        #expect(store.history.items.count == 5 && imageFiles.count == 4)
+
+        store.setImageLimit(.tenGB)
+        #expect(store.history.items.count == 5)
+
+        // Over the limit in force: a text copy leaves the images alone.
+        fixture.defaults.set(1, forKey: "clipboard.imageLimitGB")
+        let reopened = smallImageStore()
+        #expect(reopened.imageLimit == .oneGB && reopened.history.items.count == 5)
+        reopened.record(.text("new"), source: nil, at: now)
+        #expect(imageFiles.count == 4)
+
+        store.setImageLimit(.oneGB)
+        #expect(store.history.items.map(\.imageFile) == [imageName(3), imageName(2), nil])
+        #expect(imageFiles == Set([2, 3].map(imageName)))
+    }
+
+    @Test func failedLimitChangeKeepsTheClipsAndTheChoice() throws {
+        let store = smallImageStore()
+        store.setImageLimit(.fiveGB)
+        for index in 0...2 { recordImage(index, in: store) }
+        let before = store.history
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.setImageLimit(.oneGB)
+        #expect(store.history == before && store.imageLimit == .oneGB && imageFiles.count == 3)
+
+        try FileManager.default.removeItem(at: file)
+        recordImage(3, in: store)
+        #expect(store.history.items.map(\.imageFile) == [3, 2].map(imageName))
+    }
+
+    @Test func revisionCountsSavedChanges() throws {
+        let store = enabledStore()
+        #expect(store.revision == 0)
+        store.record(.text("a"), source: nil, at: now)
+        #expect(store.revision == 1)
+        let id = try #require(store.history.items.first?.id)
+        store.setPinned(true, id: id)
+        #expect(store.revision == 2)
+
+        store.setPinned(true, id: id)
+        store.remove(id: UUID())
+        store.clearUnpinned()
+        store.setLimit(.fiveThousand)
+        store.record(.text(" "), source: nil, at: now)
+        #expect(store.revision == 2)
+
+        store.remove(id: id)
+        #expect(store.revision == 3)
+
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.record(.text("b"), source: nil, at: now)
+        #expect(store.revision == 3 && store.history.items.isEmpty)
+    }
+
+    @Test func usageAddsUpRegularFiles() async throws {
+        let files = FileManager.default
+        #expect(ClipboardStore.usage(of: fixture.directory) == ClipboardUsage(totalBytes: 0, imageBytes: 0))
+        let store = smallImageStore()
+        for index in 0...1 { recordImage(index, in: store) }
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        let history = try Data(contentsOf: fixture.directory.appendingPathComponent("history.json")).count
+        let images = Self.pngs[0].count + Self.pngs[1].count
+        let expected = ClipboardUsage(totalBytes: history + images + rtf.count + html.count, imageBytes: images)
+        #expect(ClipboardStore.usage(of: fixture.directory) == expected)
+
+        let outside = fixture.directory.deletingLastPathComponent().appendingPathComponent("outside")
+        try Data(repeating: 1, count: 5_000).write(to: outside)
+        for folder in [fixture.directory, fixture.imagesDirectory, fixture.formatsDirectory] {
+            try files.createSymbolicLink(at: folder.appendingPathComponent("link"), withDestinationURL: outside)
+            let nested = folder.appendingPathComponent("nested")
+            try files.createDirectory(at: nested, withIntermediateDirectories: false)
+            try Data(repeating: 1, count: 5_000).write(to: nested.appendingPathComponent("file"))
+        }
+        #expect(ClipboardStore.usage(of: fixture.directory) == expected)
+        #expect(await store.measureUsage() == expected)
+
+        let moved = fixture.directory.deletingLastPathComponent().appendingPathComponent("moved")
+        try files.moveItem(at: fixture.imagesDirectory, to: moved)
+        try files.createSymbolicLink(at: fixture.imagesDirectory, withDestinationURL: moved)
+        #expect(ClipboardStore.usage(of: fixture.directory).imageBytes == 0)
+    }
+
     // MARK: Watcher
 
     @Test func pollWhileOffNeverReads() {

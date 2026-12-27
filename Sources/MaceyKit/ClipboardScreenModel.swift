@@ -43,6 +43,18 @@ public final class ClipboardScreenModel: ScreenModel {
     public private(set) var filter: ClipFilter = .all
     private var selectedID: UUID?
 
+    /// What the kept lists were built from.
+    private struct ListKey: Equatable {
+        let revision: Int
+        let query: String
+        let filter: ClipFilter
+        let day: Date
+    }
+
+    @ObservationIgnored private var kept: (key: ListKey, sections: [ClipSection], items: [ClipItem])?
+    /// How often the lists were built.
+    @ObservationIgnored private(set) var sectionBuilds = 0
+
     public init(
         query: String,
         store: ClipboardStore,
@@ -91,7 +103,7 @@ public final class ClipboardScreenModel: ScreenModel {
     }
 
     public var sections: [ClipSection] {
-        store.history.sections(query: storedQuery, filter: filter, now: now(), calendar: calendar)
+        lists.sections
     }
 
     /// The selected item, or the first one when the selected item is gone.
@@ -225,7 +237,21 @@ public final class ClipboardScreenModel: ScreenModel {
     // MARK: - Private
 
     private var flatItems: [ClipItem] {
-        sections.flatMap(\.items)
+        lists.items
+    }
+
+    /// Built once per change of the history, query, filter or day. Reading the key keeps views observing.
+    private var lists: (sections: [ClipSection], items: [ClipItem]) {
+        let now = now()
+        let key = ListKey(
+            revision: store.revision, query: storedQuery, filter: filter, day: calendar.startOfDay(for: now)
+        )
+        if let kept, kept.key == key { return (kept.sections, kept.items) }
+        let sections = store.history.sections(query: storedQuery, filter: filter, now: now, calendar: calendar)
+        let items = sections.flatMap(\.items)
+        kept = (key, sections, items)
+        sectionBuilds += 1
+        return (sections, items)
     }
 
     private static func isText(_ item: ClipItem) -> Bool {

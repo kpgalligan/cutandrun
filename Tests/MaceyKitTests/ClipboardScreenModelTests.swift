@@ -724,4 +724,35 @@ struct ClipboardScreenModelTests {
         #expect(screen.selectedItem?.id == selected)
         #expect(screen.selectedResult?.id == "clip:\(selected.uuidString)")
     }
+
+    @Test func listsAreBuiltOncePerChange() throws {
+        record(["apple", "banana", "apple tart"])
+        let screen = try open()
+        func readAll() {
+            _ = screen.sections
+            _ = screen.selectedItem
+            _ = screen.selectedResult
+            _ = screen.shortcuts
+        }
+        readAll()
+        let builds = screen.sectionBuilds
+        readAll()
+        screen.moveSelection(by: 1)
+        readAll()
+        #expect(screen.sectionBuilds == builds)
+
+        screen.query = "apple"
+        readAll()
+        #expect(screen.sectionBuilds == builds + 1)
+        #expect(screen.sections.flatMap(\.items).map(\.text) == ["apple tart", "apple"])
+
+        screen.setFilter(.text)
+        readAll()
+        #expect(screen.sectionBuilds == builds + 2)
+
+        store.record(.text("apple pie"), source: safari, at: now)
+        readAll()
+        #expect(screen.sectionBuilds == builds + 3)
+        #expect(screen.sections.flatMap(\.items).map(\.text) == ["apple pie", "apple tart", "apple"])
+    }
 }
