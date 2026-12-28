@@ -795,6 +795,133 @@ struct ClipboardHistoryTests {
         #expect(problem == nil && history.items.count == 300)
     }
 
+    // MARK: Copy time and deletion
+
+    private func copied(_ text: String, _ recordedAt: Date?, last: Date? = nil, pinned: Bool = false) -> ClipItem {
+        ClipItem(kind: .text, text: text, copiedAt: last ?? recordedAt ?? now, recordedAt: recordedAt, pinned: pinned)
+    }
+
+    @Test func recordedAtKeyIsOptional() throws {
+        let old = try JSONDecoder().decode(ClipboardHistory.self, from: Data(Self.oldFile.utf8))
+        #expect(!old.items.isEmpty && old.items.allSatisfy { $0.recordedAt == nil })
+        func keys(_ item: ClipItem) throws -> Set<String> {
+            let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))
+            return Set(try #require(object as? [String: Any]).keys)
+        }
+        #expect(try keys(copied("a", nil)) == ["id", "kind", "text", "copiedAt", "pinned"])
+        let full = ClipItem(
+            kind: .image, text: "", imageFile: "a.png", pixelWidth: 1, pixelHeight: 1, rtfFile: "a.rtf",
+            htmlFile: "a.html", imageText: "a", imageTextFailed: true, name: "Name", sourceApp: "Notes",
+            copiedAt: now, recordedAt: now - 1
+        )
+        #expect(try keys(full) == [
+            "id", "kind", "text", "imageFile", "pixelWidth", "pixelHeight", "rtfFile", "htmlFile", "imageText",
+            "imageTextFailed", "name", "sourceApp", "copiedAt", "recordedAt", "pinned",
+        ])
+        #expect(try JSONDecoder().decode(ClipItem.self, from: JSONEncoder().encode(full)) == full)
+    }
+
+    @Test func onlyACopyChangesTheCopyTime() {
+        var first = copied("a", now - day, pinned: true)
+        first.name = "Name"
+        var history = history([first, copied("b", now - 60)])
+        history.insert(copied("a", now))
+        #expect(history.items[0].recordedAt == now && history.items[0].id == first.id)
+        #expect(history.items[0].name == "Name" && history.items[0].pinned)
+
+        let b = history.items[1].id
+        history.insert(copied("c", now))
+        let moved = history.moveToTop(id: b, at: now + 5)
+        #expect(moved && history.items[0].copiedAt == now + 5 && history.items[0].recordedAt == now - 60)
+        let problem = history.update(id: b, name: "Named", text: "edited")
+        #expect(problem == nil && history.items[0].text == "edited" && history.items[0].recordedAt == now - 60)
+    }
+
+    @Test func detailsShowTheCopyAndThePaste() {
+        func times(_ item: ClipItem) -> [ClipDetail] {
+            item.details(now: now, calendar: calendar).filter { $0.label.hasSuffix(" at") }
+        }
+        let copiedAt = ClipDetail(label: "Copied at", value: "Yesterday, 08:00")
+        #expect(times(copied("a", now - day)) == [copiedAt])
+        #expect(times(copied("a", nil, last: now - day)) == [copiedAt])
+        let pasted = copied("a", now - day, last: now - 60)
+        #expect(times(pasted) == [copiedAt, ClipDetail(label: "Pasted at", value: "Today, 07:59")])
+        #expect(pasted.details(now: now, calendar: calendar).map(\.label) == [
+            "Source app", "Copied at", "Pasted at", "Type", "Characters",
+        ])
+        #expect(pasted.timeLabel(calendar: calendar) == "07:59")
+    }
+
+    @Test func scopeIntervals() {
+        #expect(ClipDeletionScope.allCases.map(\.rawValue) == ["5m", "15m", "1h", "1d", "unpinned", "everything"])
+        #expect(ClipDeletionScope.allCases.map(\.interval) == [300, 900, 3_600, 86_400, nil, nil])
+    }
+
+    @Test(arguments: ClipDeletionScope.allCases.filter { $0.interval != nil })
+    func rangePlanGoesByTheCopyTime(scope: ClipDeletionScope) throws {
+        let cutoff = now - (try #require(scope.interval))
+        let atCutoff = copied("at cutoff", cutoff)
+        let atNow = copied("at now", now)
+        let history = history([
+            atCutoff, atNow, copied("too old", cutoff - 1), copied("pasted now", cutoff - 1, last: now),
+            copied("later", now + 1), copied("pinned", now, pinned: true),
+            copied("undated", nil, last: cutoff), copied("undated and old", nil, last: cutoff - 1),
+            copied("undated and pinned", nil, last: now, pinned: true),
+        ])
+        let plan = history.deletionPlan(scope, now: now)
+        #expect(plan.scope == scope)
+        #expect(plan.ids == history.items.map(\.id).filter { [atCutoff.id, atNow.id].contains($0) })
+        #expect(plan.ids.count == 2 && plan.pinned == 2 && plan.undated == 1 && plan.later == 1)
+    }
+
+    @Test func pastedClipIsInARangeOnlyWhenCopiedAgain() {
+        var history = history([copied("a", now - 7 * day), copied("b", now - 8 * day)])
+        let old = history.items.last?.id
+        let moved = old.map { history.moveToTop(id: $0, at: now) }
+        #expect(moved == true)
+        let ranges = ClipDeletionScope.allCases.filter { $0.interval != nil }
+        #expect(ranges.allSatisfy { history.deletionPlan($0, now: now).ids.isEmpty })
+        guard let text = history.items.first?.text else { return }
+        history.insert(copied(text, now))
+        #expect(ranges.allSatisfy { history.deletionPlan($0, now: now).ids == [old] })
+    }
+
+    @Test func removeTakesPinnedClipsOnlyWhenAsked() {
+        let items = [
+            copied("a", now), copied("pinned", now, pinned: true), copied("undated", nil), copied("later", now + 1),
+        ]
+        var history = history(items)
+        let all = history.items.map(\.id)
+        let unpinned = history.deletionPlan(.unpinned, now: now)
+        #expect(unpinned.ids == all.filter { $0 != items[1].id })
+        let everything = history.deletionPlan(.everything, now: now)
+        #expect(everything.ids == all)
+        for plan in [unpinned, everything] {
+            #expect(plan.pinned == 1 && plan.undated == 0 && plan.later == 0)
+        }
+
+        let removed = history.remove(unpinned)
+        #expect(removed.map(\.id) == unpinned.ids && history.items.map(\.text) == ["pinned"])
+        let none = history.remove(unpinned)
+        #expect(none.isEmpty && history.items.count == 1)
+        let rest = history.remove(everything)
+        #expect(rest.map(\.text) == ["pinned"] && history.items.isEmpty)
+    }
+
+    /// The new copy has the id that was planned.
+    @Test(arguments: ClipDeletionScope.allCases)
+    func removeLeavesAClipThatWasCopiedAgain(scope: ClipDeletionScope) {
+        var history = history([copied("a", now), copied("b", now), copied("undated", nil)])
+        let plan = history.deletionPlan(scope, now: now)
+        let id = history.items.first { $0.text == "a" }?.id
+        history.insert(copied("a", now + 1))
+        history.insert(copied("undated", now + 1))
+        #expect(history.items.contains { $0.id == id })
+        _ = history.moveToTop(id: history.items.first { $0.text == "b" }!.id, at: now + 2)
+        let removed = history.remove(plan)
+        #expect(removed.map(\.text) == ["b"] && Set(history.items.map(\.text)) == ["a", "undated"])
+    }
+
     // MARK: Catalog
 
     private func sections(_ content: RootContent) -> [ResultSection] {

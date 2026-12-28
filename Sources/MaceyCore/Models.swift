@@ -38,6 +38,7 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let savedLayouts = ScreenID(rawValue: "macey.saved-layouts")
     public static let directoryBrowser = ScreenID(rawValue: "macey.browse-folders")
     public static let pasteAccess = ScreenID(rawValue: "macey.paste-access")
+    public static let clipDeletion = ScreenID(rawValue: "macey.clip-deletion")
 }
 
 public enum SystemCommand: String, CaseIterable, Hashable, Sendable {

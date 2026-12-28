@@ -294,6 +294,19 @@ struct ImageTextReaderTests {
         #expect(recognizer.files == [0, 1].map(name))
     }
 
+    @Test func resultIsDroppedWhenItsClipIsCleared() async {
+        connect()
+        recognizer.holds = true
+        record(0)
+        await wait(until: { recognizer.files.count == 1 })
+        #expect(store.delete(store.history.deletionPlan(.everything, now: now)) == .deleted(count: 1))
+        let revision = store.revision
+        recognizer.release()
+        await reader.settled()
+        #expect(store.revision == revision && store.history.items.isEmpty)
+        #expect(recognizer.files == [name(0)])
+    }
+
     @Test(arguments: [false, true])
     func nothingIsReadWhileOff(historyOff: Bool) async {
         connect()

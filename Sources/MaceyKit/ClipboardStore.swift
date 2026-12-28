@@ -21,6 +21,12 @@ public struct ClipEditDraft: Equatable, Sendable {
     }
 }
 
+/// What `ClipboardStore.delete(_:)` did.
+public enum ClipDeletionOutcome: Equatable, Sendable {
+    case deleted(count: Int)
+    case notSaved
+}
+
 /// Persists `ClipboardHistory` as JSON, written atomically after every change, with images as
 /// PNG files and copied RTF and HTML beside it. Records nothing while clipboard history is off.
 @MainActor
@@ -261,7 +267,13 @@ public final class ClipboardStore {
             item = clip
         case .files(let paths):
             guard !paths.isEmpty else { return }
-            item = ClipItem(kind: .file, text: paths.joined(separator: "\n"), sourceApp: source?.name, copiedAt: date)
+            item = ClipItem(
+                kind: .file,
+                text: paths.joined(separator: "\n"),
+                sourceApp: source?.name,
+                copiedAt: date,
+                recordedAt: date
+            )
         case .image(let png, let width, let height):
             guard png.count <= Self.maxImageBytes else { return }
             let name = Self.fileName(for: png, fileExtension: "png")
@@ -278,7 +290,8 @@ public final class ClipboardStore {
                 pixelWidth: width,
                 pixelHeight: height,
                 sourceApp: source?.name,
-                copiedAt: date
+                copiedAt: date,
+                recordedAt: date
             )
         }
         var candidate = history
@@ -369,10 +382,17 @@ public final class ClipboardStore {
         if commit(candidate) { removeUnchangedCopies(of: [removed]) }
     }
 
-    public func clearUnpinned() {
+    /// Deletes the clips `plan` lists, with their files. One that is gone, was copied again since, or was
+    /// pinned since unless the plan is for everything, is skipped. `.notSaved` leaves the history and every
+    /// file unchanged.
+    @discardableResult
+    public func delete(_ plan: ClipDeletionPlan) -> ClipDeletionOutcome {
         var candidate = history
-        let removed = candidate.removeUnpinned()
-        if !removed.isEmpty, commit(candidate) { removeUnchangedCopies(of: removed) }
+        let removed = candidate.remove(plan)
+        guard !removed.isEmpty else { return .deleted(count: 0) }
+        guard commit(candidate) else { return .notSaved }
+        removeUnchangedCopies(of: removed)
+        return .deleted(count: removed.count)
     }
 
     // MARK: Opened images
@@ -455,7 +475,8 @@ public final class ClipboardStore {
             kind: ClipClassifier.kind(of: text, sourceBundleID: source?.bundleID),
             text: text,
             sourceApp: source?.name,
-            copiedAt: date
+            copiedAt: date,
+            recordedAt: date
         )
     }
 

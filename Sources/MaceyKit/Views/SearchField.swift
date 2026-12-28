@@ -149,14 +149,15 @@ struct SearchTextField: NSViewRepresentable {
             guard let field = notification.object as? NSTextField else { return }
             model.inputText = field.stringValue
             // A script with metadata takes no text here: its arguments have their own fields. The paste
-            // prompt takes none either.
-            if model.topScreenID == .scriptInput || model.topScreenID == .pasteAccess, field.stringValue != model.inputText {
+            // prompt and Clear History take none either.
+            if let id = model.topScreenID, [.scriptInput, .pasteAccess, .clipDeletion].contains(id),
+               field.stringValue != model.inputText {
                 field.stringValue = model.inputText
             }
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
-            if [.scriptInput, .pasteAccess, .clipboardHistory, .clipEditor].contains(model.topScreenID),
+            if [.scriptInput, .pasteAccess, .clipboardHistory, .clipEditor, .clipDeletion].contains(model.topScreenID),
                let event, event.type == .keyDown, event.isARepeat {
                 return true
             }

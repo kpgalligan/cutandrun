@@ -1462,7 +1462,7 @@ struct ClipboardScreenModelTests {
 
         screen.perform(command: ClipboardCommand.pin)
         record(["d"])
-        screen.perform(command: ClipboardCommand.clear)
+        store.deleteUnpinned()
         #expect(store.history.items.map(\.text) == ["c"])
         #expect(store.history.items.first?.pinned == true)
     }

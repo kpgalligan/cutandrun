@@ -17,12 +17,12 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </style><body><main><section id="cut-and-run-vs-raycast-for-mac" class="level1">
 <header><p>MACOS &nbsp; / &nbsp; FEATURE REVIEW</p><h1>Cut and Run <span>vs.</span> Raycast</h1></header>
 <p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
-<p><strong>124 workflows reviewed</strong> · 21 present · 46 partial · 57 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, six workflows moved out of Missing and four moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
+<p><strong>124 workflows reviewed</strong> · 22 present · 45 partial · 57 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, six workflows moved out of Missing and five moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
 <p>Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.</p>
-<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. The first four are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
+<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. All five are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
 
-<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. The first four priorities are done and the rest are future work.</p>
+<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. The first five priorities are done and the sixth is future work.</p>
 <table>
 <thead>
 <tr>
@@ -54,7 +54,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>5</td>
-<td><a href="#clipboard-history">Edit and clean up clips</a></td>
+<td><a href="#clipboard-history">Edit and clean up clips</a> (done)</td>
 <td>Fix a typo in a clip before pasting it. Rename a pinned clip. Delete everything copied in the last 15 minutes.</td>
 </tr>
 <tr>
@@ -74,7 +74,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 33 catalog entries include 17 layouts, nine screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, and editing and renaming clips. With those changes, 819 Swift tests passed in 48 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 33 catalog entries include 17 layouts, nine screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, and clearing a time range or everything. With those changes, 850 Swift tests passed in 49 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -127,8 +127,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#clipboard-history">Clipboard history</a></td>
-<td style="text-align: right;">5</td>
-<td style="text-align: right;">5</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">4</td>
 <td style="text-align: right;">1</td>
 </tr>
 <tr>
@@ -193,8 +193,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><strong>All workflows</strong></td>
-<td style="text-align: right;"><strong>21</strong></td>
-<td style="text-align: right;"><strong>46</strong></td>
+<td style="text-align: right;"><strong>22</strong></td>
+<td style="text-align: right;"><strong>45</strong></td>
 <td style="text-align: right;"><strong>57</strong></td>
 </tr>
 </tbody>
@@ -695,10 +695,10 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>★ Clear a time range</td>
-<td><b class="Partial">Partial</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Delete entries from a recent interval or clear the entire history.</td>
-<td>Delete one entry or clear unpinned history. No timed deletion or single action to remove every pin as well.</td>
+<td>⌘K → Clear History… deletes what was copied in the last 5 minutes, 15 minutes, hour or day, every unpinned clip, or everything with its pins. Each choice shows its count and asks first, with Cancel selected. A time range keeps pinned clips and goes by when a clip was copied, not when it was last pasted. It leaves clips saved by 0.1.3 or earlier, which have no copy time, and says so. No custom interval and no undo.</td>
 </tr>
 <tr>
 <td>Control pasting and recency</td>

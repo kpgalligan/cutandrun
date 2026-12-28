@@ -163,13 +163,16 @@ public final class PasteSequencer {
         guard permission.isGranted else { return .permission }
         // Records a copy the watcher has not polled yet, which the write below would replace.
         capture()
+        guard !store.history.items.isEmpty else {
+            sequence = nil
+            return .empty
+        }
 
         var current: Sequence
         if let sequence, !isOver(sequence) {
             current = sequence
         } else {
             sequence = nil
-            guard !store.history.items.isEmpty else { return .empty }
             current = Sequence(
                 walk: PasteWalk(history: store.history), copies: store.copiesRecorded, lastPaste: now()
             )

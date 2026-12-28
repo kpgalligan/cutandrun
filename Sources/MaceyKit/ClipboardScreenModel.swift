@@ -204,7 +204,7 @@ public final class ClipboardScreenModel: ScreenModel {
         guard let item = selectedItem else {
             var actions = [
                 command(ClipboardCommand.filterPrefix + ClipFilter.all.rawValue, "Show All Types"),
-                command(ClipboardCommand.clear, "Clear Unpinned History"),
+                clearAction,
                 command(ClipboardCommand.turnOff, "Turn Off Clipboard History"),
             ]
             if let allow = allowPasteAction {
@@ -240,7 +240,7 @@ public final class ClipboardScreenModel: ScreenModel {
             ))
         }
         actions.append(deleteAction)
-        actions.append(command(ClipboardCommand.clear, "Clear Unpinned History"))
+        actions.append(clearAction)
         actions.append(command(ClipboardCommand.turnOff, "Turn Off Clipboard History"))
         if let allow = allowPasteAction {
             actions.append(allow)
@@ -349,8 +349,6 @@ public final class ClipboardScreenModel: ScreenModel {
             refuseEdit()
         case ClipboardCommand.delete:
             delete()
-        case ClipboardCommand.clear:
-            store.clearUnpinned()
         case ClipboardCommand.turnOn:
             store.isEnabled = true
         case ClipboardCommand.turnOff:
@@ -463,6 +461,12 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private var deleteAction: ResultAction {
         command(ClipboardCommand.delete, "Delete")
+    }
+
+    private var clearAction: ResultAction {
+        ResultAction(
+            id: ClipboardCommand.clear, title: "Clear History…", effect: .pushScreen(.clipDeletion, query: "")
+        )
     }
 
     /// nil when there is nothing to open. The title comes from the clip alone: files are not checked

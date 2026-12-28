@@ -174,6 +174,20 @@ struct PasteSequencerTests {
         #expect(rig.written == ["c", "a"] && rig.reports.isEmpty)
     }
 
+    @Test func deletedRangeIsSkippedAndAnEmptyHistoryIsReported() async {
+        let rig = SequenceRig()
+        for (text, age) in [("a", 7_200.0), ("b", 1_000), ("c", 20), ("d", 10)] {
+            rig.store.record(.text(text), source: nil, at: rig.time - age)
+        }
+        await rig.press()
+        #expect(rig.store.delete(rig.store.history.deletionPlan(.last5Minutes, now: rig.time)) == .deleted(count: 2))
+        await rig.press()
+        #expect(rig.written == ["d", "b"] && rig.reports.isEmpty)
+        #expect(rig.store.delete(rig.store.history.deletionPlan(.everything, now: rig.time)) == .deleted(count: 2))
+        await rig.press()
+        #expect(rig.written == ["d", "b"] && rig.reports == [.empty])
+    }
+
     @Test func ordinaryChangesDoNotMoveTheWalk() async throws {
         let rig = SequenceRig(texts: ["a"])
         rig.record(.image(png: ClipFixture.png(), width: 3, height: 2))

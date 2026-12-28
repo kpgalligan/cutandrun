@@ -116,6 +116,8 @@ public enum ClipPayload: Hashable, Sendable {
 /// `imageText` is the text read in an image: nil when it was not read, empty when there was none.
 /// `imageTextFailed` is true when the image could not be read.
 /// `name` is what the user called the clip, nil when it has no name.
+/// `copiedAt` is when the clip was last copied or pasted. `recordedAt` is when its content was last copied,
+/// nil for a clip saved by 0.1.3 or earlier.
 public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public var kind: ClipKind
@@ -130,6 +132,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public var name: String?
     public var sourceApp: String?
     public var copiedAt: Date
+    public var recordedAt: Date?
     public var pinned: Bool
 
     public init(
@@ -146,6 +149,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         name: String? = nil,
         sourceApp: String? = nil,
         copiedAt: Date,
+        recordedAt: Date? = nil,
         pinned: Bool = false
     ) {
         self.id = id
@@ -161,6 +165,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         self.name = name
         self.sourceApp = sourceApp
         self.copiedAt = copiedAt
+        self.recordedAt = recordedAt
         self.pinned = pinned
     }
 }
@@ -327,16 +332,25 @@ extension ClipItem {
     }
 
     public func timeLabel(calendar: Calendar) -> String {
-        let parts = calendar.dateComponents([.hour, .minute], from: copiedAt)
+        Self.timeLabel(of: copiedAt, calendar: calendar)
+    }
+
+    private static func timeLabel(of date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
     public func details(now: Date, calendar: Calendar) -> [ClipDetail] {
         var details = [
             ClipDetail(label: "Source app", value: sourceApp ?? "Unknown"),
-            ClipDetail(label: "Copied at", value: copiedAtLabel(now: now, calendar: calendar)),
-            ClipDetail(label: "Type", value: kind.label),
+            ClipDetail(label: "Copied at", value: Self.dateLabel(of: recordedAt ?? copiedAt, now: now, calendar: calendar)),
         ]
+        if let recordedAt, recordedAt != copiedAt {
+            details.append(ClipDetail(
+                label: "Pasted at", value: Self.dateLabel(of: copiedAt, now: now, calendar: calendar)
+            ))
+        }
+        details.append(ClipDetail(label: "Type", value: kind.label))
         switch kind {
         case .image:
             details.append(ClipDetail(label: "Dimensions", value: "\(pixelWidth ?? 0) x \(pixelHeight ?? 0)"))
@@ -355,15 +369,15 @@ extension ClipItem {
         return details
     }
 
-    private func copiedAtLabel(now: Date, calendar: Calendar) -> String {
-        let time = timeLabel(calendar: calendar)
-        switch ClipDay(of: copiedAt, now: now, calendar: calendar) {
+    private static func dateLabel(of date: Date, now: Date, calendar: Calendar) -> String {
+        let time = timeLabel(of: date, calendar: calendar)
+        switch ClipDay(of: date, now: now, calendar: calendar) {
         case .today:
             return "Today, \(time)"
         case .yesterday:
             return "Yesterday, \(time)"
         case .earlier:
-            let parts = calendar.dateComponents([.day, .month, .year], from: copiedAt)
+            let parts = calendar.dateComponents([.day, .month, .year], from: date)
             let months = calendar.shortMonthSymbols
             let monthIndex = (parts.month ?? 1) - 1
             let month = months.indices.contains(monthIndex) ? months[monthIndex] : ""
@@ -596,6 +610,55 @@ public enum ClipEditProblem: Equatable, Sendable {
     case notSaved
 }
 
+/// The clips one choice of Clear History deletes.
+public enum ClipDeletionScope: String, CaseIterable, Sendable {
+    case last5Minutes = "5m"
+    case last15Minutes = "15m"
+    case lastHour = "1h"
+    case lastDay = "1d"
+    case unpinned
+    case everything
+
+    /// The length of a time range in seconds; nil for `unpinned` and `everything`.
+    public var interval: TimeInterval? {
+        switch self {
+        case .last5Minutes: return 300
+        case .last15Minutes: return 900
+        case .lastHour: return 3_600
+        case .lastDay: return 86_400
+        case .unpinned, .everything: return nil
+        }
+    }
+}
+
+/// The clips a deletion was worked out to remove, and those it leaves.
+public struct ClipDeletionPlan: Equatable, Sendable {
+    public let scope: ClipDeletionScope
+    /// The clips to delete, in history order.
+    public let clips: [Clip]
+    /// Pinned clips in the history: all in `ids` for `.everything`, none otherwise.
+    public let pinned: Int
+    /// For a time range, the unpinned clips without a copy time that were copied or pasted in it.
+    public let undated: Int
+    /// For a time range, the unpinned clips dated after now.
+    public let later: Int
+
+    /// A clip as it was when the plan was made. Copying its content again keeps the id and changes `recordedAt`.
+    public struct Clip: Equatable, Sendable {
+        public let id: UUID
+        public let recordedAt: Date?
+
+        init(_ item: ClipItem) {
+            id = item.id
+            recordedAt = item.recordedAt
+        }
+    }
+
+    public var ids: [UUID] {
+        clips.map(\.id)
+    }
+}
+
 /// Recorded copies, newest first. `insert` keeps the unpinned items within a count and a text budget.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
     public static let unpinnedLimit = ClipboardLimit.default.rawValue
@@ -639,6 +702,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 name: existing.name,
                 sourceApp: item.sourceApp,
                 copiedAt: item.copiedAt,
+                recordedAt: item.recordedAt,
                 pinned: existing.pinned
             )
         }
@@ -788,10 +852,41 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         items[index].pinned = pinned
     }
 
+    /// What deleting `scope` at `now` would remove. A time range goes by `recordedAt`, both ends included.
+    public func deletionPlan(_ scope: ClipDeletionScope, now: Date) -> ClipDeletionPlan {
+        let pinned = items.reduce(0) { $1.pinned ? $0 + 1 : $0 }
+        guard let interval = scope.interval else {
+            let kept = scope == .everything ? items : items.filter { !$0.pinned }
+            return ClipDeletionPlan(scope: scope, clips: kept.map(ClipDeletionPlan.Clip.init), pinned: pinned, undated: 0, later: 0)
+        }
+        let cutoff = now - interval
+        var clips: [ClipDeletionPlan.Clip] = []
+        var undated = 0
+        var later = 0
+        for item in items where !item.pinned {
+            if let recordedAt = item.recordedAt {
+                if recordedAt > now {
+                    later += 1
+                } else if recordedAt >= cutoff {
+                    clips.append(ClipDeletionPlan.Clip(item))
+                }
+            } else if item.copiedAt >= cutoff {
+                undated += 1
+            }
+        }
+        return ClipDeletionPlan(scope: scope, clips: clips, pinned: pinned, undated: undated, later: later)
+    }
+
+    /// Removes the clips `plan` lists and returns them. One that was copied again since the plan was made
+    /// stays, and so does one that was pinned since, unless the plan is for everything.
     @discardableResult
-    public mutating func removeUnpinned() -> [ClipItem] {
-        let removed = items.filter { !$0.pinned }
-        items.removeAll { !$0.pinned }
+    public mutating func remove(_ plan: ClipDeletionPlan) -> [ClipItem] {
+        let planned = Dictionary(plan.clips.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func goes(_ item: ClipItem) -> Bool {
+            planned[item.id] == ClipDeletionPlan.Clip(item) && (plan.scope == .everything || !item.pinned)
+        }
+        let removed = items.filter(goes)
+        if !removed.isEmpty { items.removeAll(where: goes) }
         return removed
     }
 

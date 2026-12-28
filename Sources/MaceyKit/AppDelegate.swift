@@ -254,6 +254,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 ) {
                     weakModel?.pop()
                 }
+            case .clipDeletion:
+                return ClipDeletionScreenModel.make(store: clipboardStore, onClose: { weakModel?.pop() })
             default:
                 return nil
             }

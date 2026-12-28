@@ -13,12 +13,12 @@
 
 [Raycast](https://www.raycast.com) is the yardstick, and the repo has a [feature-by-feature comparison](docs/raycast-comparison.md). The goal isn't to replicate all of it. Cut and Run will more likely end up as a smaller app with more specific customizations. It will be open source, with no mix of free and pro features.
 
-Clipboard history is the current focus. Next up is cleaning up clips: deleting a recent time range, clearing everything, and an email filter.
+Clipboard history is the current focus. Next up is an email filter for clips.
 
 ## What works today
 
 - **Launcher:** find apps, files and commands. Set aliases, favorites, Quicklinks and global hotkeys.
-- **Clipboard history:** search, preview, pin and paste past copies, with their formatting or as plain text. Edit a text clip in place, or name any clip so search finds it. Paste several in a row with one hotkey, newest first.
+- **Clipboard history:** search, preview, pin and paste past copies, with their formatting or as plain text. Edit a text clip in place, or name any clip so search finds it. Paste several in a row with one hotkey, newest first. Delete what you copied in the last few minutes, or clear everything, after a confirmation.
 - **Snippets:** save text you reuse and insert it from the launcher or by typing a keyword.
 - **Window management:** tile windows, switch between them by title, and save and restore layouts.
 - **Folder browser:** move through folders without leaving the launcher.

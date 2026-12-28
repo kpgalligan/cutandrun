@@ -107,6 +107,8 @@ struct LauncherRootView: View {
             DirectoryBrowserView(model: model, screen: browser)
         } else if let pasteAccess = model.top as? PasteAccessScreenModel {
             PasteAccessView(model: model, screen: pasteAccess)
+        } else if let clipDeletion = model.top as? ClipDeletionScreenModel {
+            ClipDeletionView(model: model, screen: clipDeletion)
         }
     }
 

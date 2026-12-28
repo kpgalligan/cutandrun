@@ -117,6 +117,13 @@ struct ClipFixture {
     }
 }
 
+extension ClipboardStore {
+    @discardableResult
+    func deleteUnpinned() -> ClipDeletionOutcome {
+        delete(history.deletionPlan(.unpinned, now: now()))
+    }
+}
+
 @MainActor
 struct ClipboardStoreTests {
     let fixture = ClipFixture()
@@ -198,7 +205,7 @@ struct ClipboardStoreTests {
         let keep = try #require(store.history.items.first { $0.text == "keep" })
         store.setPinned(true, id: keep.id)
 
-        store.clearUnpinned()
+        store.deleteUnpinned()
 
         #expect(store.history.items.map(\.text) == ["keep"])
         #expect(makeStore().history.items.map(\.text) == ["keep"])
@@ -353,7 +360,7 @@ struct ClipboardStoreTests {
 
         store.setPinned(true, id: id)
         store.remove(id: UUID())
-        store.clearUnpinned()
+        store.deleteUnpinned()
         store.setLimit(.fiveThousand)
         store.record(.text(" "), source: nil, at: now)
         #expect(store.revision == 2)
@@ -384,7 +391,7 @@ struct ClipboardStoreTests {
         store.setPinned(true, id: image.id)
         store.setImageText("words", forImageFile: try #require(image.imageFile))
         store.remove(id: image.id)
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(store.copiesRecorded == 4)
 
         let file = fixture.directory.appendingPathComponent("history.json")
@@ -535,7 +542,7 @@ struct ClipboardStoreTests {
             }
         }
         #expect(openedFiles.count == 3)
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(store.history.items.map(\.id) == [pinned.id])
         #expect(openedFiles == [copyName(kept), copyName(changed)].sorted())
     }
@@ -547,7 +554,7 @@ struct ClipboardStoreTests {
         store.remove(id: item.id)
         #expect(store.history.items.isEmpty)
         _ = try recordImage(ClipFixture.png(), in: store, at: now)
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(store.history.items.isEmpty)
         #expect(FileManager.default.fileExists(atPath: fixture.openedImagesDirectory.path))
     }
@@ -898,7 +905,7 @@ struct ClipboardStoreTests {
         #expect(!historyJSON.isEmpty && !historyJSON.contains("zanzibar"))
 
         _ = try recordRead(0, text: "zanzibar", in: store)
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(!historyJSON.contains("zanzibar"))
 
         _ = try recordRead(0, text: "zanzibar", in: store)
@@ -1188,7 +1195,7 @@ struct ClipboardStoreTests {
         #expect(fixture.formatFiles.isEmpty)
 
         store.record(.formattedText("one", rtf: rtf, html: html), source: nil, at: now)
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(fixture.formatFiles.isEmpty)
     }
 
@@ -1382,7 +1389,7 @@ struct ClipboardStoreTests {
         #expect(store.editDrafts.count == 3)
         store.remove(id: try id(of: "a", in: store))
         #expect(Set(store.editDrafts.keys) == [pinned, try id(of: "b", in: store)])
-        store.clearUnpinned()
+        store.deleteUnpinned()
         #expect(store.editDrafts == [pinned: draft])
 
         store.record(.text("oldest"), source: nil, at: now)
@@ -1404,6 +1411,98 @@ struct ClipboardStoreTests {
         store.setEditDraft(draft, id: id)
         store.setEditDraft(nil, id: id)
         #expect(store.editDrafts.isEmpty)
+    }
+
+    // MARK: Delete a time range or everything
+
+    @Test func recordKeepsTheCopyTime() throws {
+        let store = enabledStore()
+        store.record(.text("text"), source: nil, at: now - 4)
+        store.record(.formattedText("formatted", rtf: rtf, html: nil), source: nil, at: now - 3)
+        store.record(.files(["/tmp/a"]), source: nil, at: now - 2)
+        store.record(.image(png: ClipFixture.png(), width: 3, height: 2), source: nil, at: now - 1)
+        store.moveToTop(id: try id(of: "text", in: store), at: now)
+        #expect(store.history.items.map(\.recordedAt) == [now - 4, now - 1, now - 2, now - 3])
+        #expect(store.history.items.map(\.copiedAt) == [now, now - 1, now - 2, now - 3])
+        #expect(makeStore().history == store.history)
+
+        store.record(.text("text"), source: nil, at: now + 1)
+        #expect(store.history.items.first?.recordedAt == now + 1 && store.history.items.count == 4)
+    }
+
+    @Test func deleteRemovesEverythingOfItsClips() throws {
+        let store = enabledStore()
+        let gone = ClipFixture.png()
+        let kept = ClipFixture.png(width: 5)
+        store.record(.formattedText("kept", rtf: rtf, html: nil), source: nil, at: now - 1_000)
+        let keptImage = try recordImage(kept, in: store, at: now - 1_000)
+        store.record(.formattedText("gone", rtf: rtf, html: html), source: nil, at: now - 10)
+        let goneImage = try recordImage(gone, in: store, at: now - 5)
+        store.setImageText("zanzibar", forImageFile: try #require(goneImage.imageFile))
+        for item in [keptImage, goneImage] { #expect(store.temporaryImageCopy(for: item) != nil) }
+        for item in store.history.items { store.setEditDraft(draft, id: item.id) }
+        let historyURL = fixture.directory.appendingPathComponent("history.json")
+        #expect(try String(contentsOf: historyURL, encoding: .utf8).contains("zanzibar"))
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted() && imageFiles.count == 2)
+        let (revision, copies) = (store.revision, store.copiesRecorded)
+
+        #expect(store.delete(store.history.deletionPlan(.last5Minutes, now: now)) == .deleted(count: 2))
+        let keptText = try id(of: "kept", in: store)
+        #expect(store.history.items.map(\.id) == [keptImage.id, keptText])
+        #expect(imageFiles == [ClipFixture.sha(kept) + ".png"])
+        #expect(fixture.formatFiles == [rtfName])
+        #expect(openedFiles == [copyName(kept)])
+        #expect(Set(store.editDrafts.keys) == [keptImage.id, keptText])
+        #expect(store.revision == revision + 1 && store.copiesRecorded == copies)
+        #expect(try !String(contentsOf: historyURL, encoding: .utf8).contains("zanzibar"))
+        #expect(makeStore().history == store.history)
+    }
+
+    @Test func deleteRemovesOnlyWhatWasPlanned() throws {
+        let store = enabledStore()
+        for text in ["a", "b", "c"] { store.record(.text(text), source: nil, at: now - 10) }
+        let range = store.history.deletionPlan(.lastHour, now: now)
+        store.record(.text("later"), source: nil, at: now)
+        store.setPinned(true, id: try id(of: "b", in: store))
+        #expect(store.delete(range) == .deleted(count: 2))
+        #expect(store.history.items.map(\.text) == ["later", "b"])
+
+        let everything = store.history.deletionPlan(.everything, now: now)
+        store.setPinned(true, id: try id(of: "later", in: store))
+        store.record(.text("last"), source: nil, at: now)
+        #expect(store.delete(everything) == .deleted(count: 2))
+        #expect(store.history.items.map(\.text) == ["last"])
+
+        let revision = store.revision
+        #expect(store.delete(everything) == .deleted(count: 0))
+        #expect(store.revision == revision)
+    }
+
+    @Test func failedDeleteChangesNothing() throws {
+        let store = enabledStore()
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        let image = try recordImage(ClipFixture.png(), in: store, at: now)
+        #expect(store.temporaryImageCopy(for: image) != nil)
+        store.setEditDraft(draft, id: image.id)
+        let (before, revision) = (store.history, store.revision)
+        try breakSaving()
+        #expect(store.delete(before.deletionPlan(.everything, now: now)) == .notSaved)
+        #expect(store.history == before && store.revision == revision)
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted() && imageFiles.count == 1)
+        #expect(openedFiles.count == 1 && store.editDrafts == [image.id: draft])
+    }
+
+    @Test func deletedCopyOnTheClipboardIsNotRecordedAgain() {
+        let store = enabledStore()
+        let clipboard = FakeClipboard()
+        let watcher = PasteboardWatcher(clipboard: clipboard, store: store, frontApps: FakeFrontApps(safari))
+        clipboard.changeCount = 1
+        clipboard.next = .text("hello")
+        watcher.poll()
+        #expect(store.history.items.count == 1)
+        #expect(store.delete(store.history.deletionPlan(.everything, now: now)) == .deleted(count: 1))
+        watcher.poll()
+        #expect(store.history.items.isEmpty && clipboard.reads == 1 && clipboard.writes.isEmpty)
     }
 
     // MARK: SystemClipboard
