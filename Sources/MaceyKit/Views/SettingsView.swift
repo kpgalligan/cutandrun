@@ -52,7 +52,7 @@ struct SettingsView: View {
                     get: { model.loginStatus == .enabled },
                     set: { enabled in Task { await model.setLoginEnabled(enabled) } }
                 ))
-                .disabled(model.loginStatus != .notRegistered && model.loginStatus != .enabled)
+                .disabled(!model.loginStatus.isOff && model.loginStatus != .enabled)
                 switch model.loginStatus {
                 case .requiresApproval:
                     caption("Approve Cut and Run in Login Items to start automatically.")
@@ -60,13 +60,16 @@ struct SettingsView: View {
                         Button("Open Login Items") { model.openLoginSettings() }
                         Button("Unregister") { Task { await model.setLoginEnabled(false) } }
                     }
-                case .notFound:
-                    caption("macOS cannot find the app. Reinstall Cut and Run and try again.")
                 case .unknown:
                     caption("Login status is unavailable. Check System Settings > Login Items.")
-                case .enabled, .notRegistered: EmptyView()
+                case .enabled, .notRegistered, .notFound: EmptyView()
                 }
-                if let notice = model.loginNotice { caption(notice) }
+                if let notice = model.loginNotice {
+                    caption(notice)
+                    if model.loginStatus != .requiresApproval {
+                        Button("Open Login Items") { model.openLoginSettings() }
+                    }
+                }
             }
             .disabled(model.changingLogin)
             if model.preferences != nil {

@@ -1254,12 +1254,27 @@ extension SettingsModelTests {
         login.fails = false
         await model.setLoginEnabled(false)
         #expect(model.loginNotice != nil && !model.changingLogin)
-        for status in [LoginItemStatus.notFound, .unknown] {
-            login.status = status
-            model.reload()
-            await model.setLoginEnabled(true)
-            #expect(model.loginStatus == status && login.changes.count == 4)
-        }
+        login.status = .unknown
+        model.reload()
+        await model.setLoginEnabled(true)
+        #expect(model.loginStatus == .unknown && login.changes.count == 4)
+    }
+
+    /// macOS reports `notFound`, not `notRegistered`, for an app it has never registered.
+    @Test func loginTurnsOnWhenMacOSHasNoRecordOfTheApp() async {
+        login.status = .notFound
+        model.reload()
+        #expect(model.loginStatus.isOff && model.loginNotice == nil)
+        await model.setLoginEnabled(true)
+        #expect(model.loginStatus == .enabled && model.loginNotice == nil && login.changes == [true])
+
+        login.next = .notFound
+        await model.setLoginEnabled(false)
+        #expect(model.loginStatus.isOff && model.loginNotice == nil && login.changes == [true, false])
+
+        login.fails = true
+        await model.setLoginEnabled(true)
+        #expect(model.loginStatus.isOff && model.loginNotice != nil)
     }
 
     @Test func resetRankingPublishesOnlyAfterWriting() throws {

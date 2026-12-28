@@ -130,7 +130,7 @@ public final class SettingsModel {
     public func setLoginEnabled(_ enabled: Bool) async {
         guard let loginItem, !changingLogin else { return }
         loginStatus = loginItem.status
-        guard enabled ? loginStatus == .notRegistered : (loginStatus == .enabled || loginStatus == .requiresApproval)
+        guard enabled ? loginStatus.isOff : (loginStatus == .enabled || loginStatus == .requiresApproval)
         else { return }
         changingLogin = true
         loginNotice = nil
@@ -138,11 +138,11 @@ public final class SettingsModel {
         do {
             try await loginItem.setEnabled(enabled)
             loginStatus = loginItem.status
-            let expected = enabled ? loginStatus == .enabled || loginStatus == .requiresApproval : loginStatus == .notRegistered
-            if !expected { loginNotice = "Check the current status in System Settings > Login Items." }
+            let expected = enabled ? loginStatus == .enabled || loginStatus == .requiresApproval : loginStatus.isOff
+            if !expected { loginNotice = "Check the current status in System Settings > General > Login Items." }
         } catch {
             loginStatus = loginItem.status
-            loginNotice = "Could not update login items. Check System Settings and try again."
+            loginNotice = "macOS did not change the login item. Try again, or add or remove Cut and Run in System Settings > General > Login Items."
         }
     }
 

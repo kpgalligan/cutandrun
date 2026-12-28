@@ -2,6 +2,9 @@ import ServiceManagement
 
 public enum LoginItemStatus: Equatable, Sendable {
     case notRegistered, enabled, requiresApproval, notFound, unknown
+
+    /// Off and able to be turned on. macOS reports `notFound` for an app that was never registered.
+    var isOff: Bool { self == .notRegistered || self == .notFound }
 }
 
 @MainActor
