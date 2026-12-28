@@ -115,6 +115,7 @@ public enum ClipPayload: Hashable, Sendable {
 /// `rtfFile` and `htmlFile` are `<sha256>.rtf` and `<sha256>.html` for text copied with formatting.
 /// `imageText` is the text read in an image: nil when it was not read, empty when there was none.
 /// `imageTextFailed` is true when the image could not be read.
+/// `name` is what the user called the clip, nil when it has no name.
 public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public var kind: ClipKind
@@ -126,6 +127,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public var htmlFile: String?
     public var imageText: String?
     public var imageTextFailed: Bool?
+    public var name: String?
     public var sourceApp: String?
     public var copiedAt: Date
     public var pinned: Bool
@@ -141,6 +143,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         htmlFile: String? = nil,
         imageText: String? = nil,
         imageTextFailed: Bool? = nil,
+        name: String? = nil,
         sourceApp: String? = nil,
         copiedAt: Date,
         pinned: Bool = false
@@ -155,6 +158,7 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         self.htmlFile = htmlFile
         self.imageText = imageText
         self.imageTextFailed = imageTextFailed
+        self.name = name
         self.sourceApp = sourceApp
         self.copiedAt = copiedAt
         self.pinned = pinned
@@ -204,6 +208,20 @@ extension ClipItem {
         rtfFile != nil || htmlFile != nil
     }
 
+    /// Whether the text can be edited. Images and copied files can only be named.
+    public var isEditable: Bool {
+        kind != .image && kind != .file
+    }
+
+    /// `name` on one line, trimmed and at most `ClipboardHistory.maxNameLength` characters; nil when
+    /// nothing is left.
+    public static func cleanedName(_ name: String?) -> String? {
+        guard let name else { return nil }
+        let cleaned = collapsedPrefix(name[...], ClipboardHistory.maxNameLength)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
     /// Two items with the same key are the same copy.
     public var contentKey: String {
         switch kind {
@@ -216,7 +234,9 @@ extension ClipItem {
         }
     }
 
+    /// The clip's name, or a short form of its content when it has none.
     public var rowTitle: String {
+        if let name { return name }
         switch kind {
         case .image:
             return "Image \(pixelWidth ?? 0) x \(pixelHeight ?? 0)"
@@ -328,6 +348,9 @@ extension ClipItem {
         if hasFormatting {
             let formats = [rtfFile.map { _ in "Rich text" }, htmlFile.map { _ in "HTML" }].compactMap { $0 }
             details.append(ClipDetail(label: "Formatting", value: formats.joined(separator: ", ")))
+        }
+        if let name {
+            details.insert(ClipDetail(label: "Name", value: name), at: 0)
         }
         return details
     }
@@ -563,6 +586,16 @@ private struct ClipNeedle {
     }
 }
 
+/// Why an edit of a clip was not made.
+public enum ClipEditProblem: Equatable, Sendable {
+    case missing
+    case notEditable
+    case empty
+    case tooLong
+    case duplicate
+    case notSaved
+}
+
 /// Recorded copies, newest first. `insert` keeps the unpinned items within a count and a text budget.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
     public static let unpinnedLimit = ClipboardLimit.default.rawValue
@@ -571,6 +604,8 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     public static let maxTextLength = 100_000
     /// Characters kept of the text in one image.
     public static let maxImageTextLength = 30_000
+    /// Characters kept of a clip's name.
+    public static let maxNameLength = 120
 
     public private(set) var items: [ClipItem]
 
@@ -579,7 +614,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     }
 
     /// Puts `item` first, merging it with an earlier copy of the same content. The merged item keeps
-    /// only the earlier id, pin and text read from the image, so formatting the new copy lacks is gone.
+    /// only the earlier id, name, pin and text read from the image, so formatting the new copy lacks is gone.
     /// Returns the unpinned items dropped to stay within the limits.
     @discardableResult
     public mutating func insert(
@@ -601,6 +636,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 htmlFile: item.htmlFile,
                 imageText: existing.imageText,
                 imageTextFailed: existing.imageTextFailed,
+                name: existing.name,
                 sourceApp: item.sourceApp,
                 copiedAt: item.copiedAt,
                 pinned: existing.pinned
@@ -663,6 +699,28 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             items.removeAll { ids.contains($0.id) }
         }
         return removed
+    }
+
+    /// Names the clip `id`, an empty name removing the one it has, and replaces its text. A nil `text`,
+    /// or the text it already has, leaves the text and its formatting alone; new text drops the formatting.
+    /// Returns nil on success. On a problem the history is unchanged. Never returns `.notSaved`.
+    public mutating func update(id: UUID, name: String?, text: String?) -> ClipEditProblem? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return .missing }
+        var item = items[index]
+        item.name = ClipItem.cleanedName(name)
+        if let text, text != item.text {
+            guard item.isEditable else { return .notEditable }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .empty }
+            guard text.count <= Self.maxTextLength else { return .tooLong }
+            item.text = text
+            guard !items.contains(where: { $0.id != id && $0.contentKey == item.contentKey }) else { return .duplicate }
+            item.rtfFile = nil
+            item.htmlFile = nil
+            let kind = ClipClassifier.kind(of: text, sourceBundleID: nil)
+            if kind != .text || item.kind != .code { item.kind = kind }
+        }
+        items[index] = item
+        return nil
     }
 
     // MARK: Text in images
@@ -756,6 +814,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             guard filter.matches(item.kind) else { return false }
             guard let needle else { return true }
             return needle.matches(item.text)
+                || item.name.map(needle.matches) == true
                 || item.imageText.map(needle.matches) == true
                 || item.sourceApp.map(needle.matches) == true
                 || needle.matches(item.kind.label)

@@ -2,6 +2,18 @@ import AppKit
 import MaceyCore
 import SwiftUI
 
+private enum ClipListRow: Identifiable {
+    case header(String)
+    case clip(ClipItem)
+
+    var id: AnyHashable {
+        switch self {
+        case .header(let title): return title
+        case .clip(let item): return item.id
+        }
+    }
+}
+
 /// Body of the Clipboard History screen: the off card, or the filter bar, list and preview.
 struct ClipboardView: View {
     let model: LauncherModel
@@ -130,10 +142,13 @@ struct ClipboardView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(sections, id: \.title) { section in
-                            SectionHeader(title: section.title)
-                            ForEach(section.items) { item in
-                                let title = item.imageTextExcerpt(matching: screen.query) ?? item.rowTitle
+                        ForEach(rows(of: sections)) { row in
+                            switch row {
+                            case .header(let title):
+                                SectionHeader(title: title)
+                            case .clip(let item):
+                                let excerpt = item.name == nil ? item.imageTextExcerpt(matching: screen.query) : nil
+                                let title = excerpt ?? item.rowTitle
                                 ClipRow(item: item, title: title, selected: item.id == selectedID, calendar: screen.calendar)
                                     .id(item.id)
                                     .contentShape(Rectangle())
@@ -158,6 +173,12 @@ struct ClipboardView: View {
                 }
             }
         }
+    }
+
+    /// One flat list. With a `ForEach` for each section, a clip that moved to another section, as when it is
+    /// pinned, kept its highlight after the selection had moved on.
+    private func rows(of sections: [ClipSection]) -> [ClipListRow] {
+        sections.flatMap { [.header($0.title)] + $0.items.map(ClipListRow.clip) }
     }
 
     // MARK: - Preview

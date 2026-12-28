@@ -88,6 +88,15 @@ struct ClipPreviewTests {
         #expect(offset == 0)
     }
 
+    @Test func editedTextReplacesTheOldFromTheTop() {
+        let id = UUID()
+        show(long, id: id)
+        #expect(view.scroll(pages: 1) && offset > 0)
+        show("edited", id: id)
+        #expect(view.textView.string == "edited" && offset == 0)
+        #expect(view.textView.textLayoutManager != nil)
+    }
+
     @Test func fontAndSpacingFollowTheKind() throws {
         func font() throws -> NSFont? {
             try #require(view.textView.textStorage).attribute(.font, at: 0, effectiveRange: nil) as? NSFont

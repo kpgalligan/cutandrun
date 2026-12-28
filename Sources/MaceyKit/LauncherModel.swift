@@ -20,6 +20,8 @@ public protocol ScreenModel: AnyObject, Observable {
     var alternateAction: ResultAction? { get }
     /// Whether the footer shows the Cmd Return hint. The key works either way.
     var showsAlternateHint: Bool { get }
+    /// Whether the footer shows the Return hint. False while Return types a line in a text editor.
+    var showsPrimaryHint: Bool { get }
     /// Runs a `.screenCommand` id or a `ScreenCommand` sent by `LauncherModel`.
     func perform(command: String)
     /// Called once when the screen leaves the stack.
@@ -64,6 +66,7 @@ extension ScreenModel {
     public var shortcuts: [ScreenShortcut] { [] }
     public var alternateAction: ResultAction? { nil }
     public var showsAlternateHint: Bool { true }
+    public var showsPrimaryHint: Bool { true }
     public func perform(command: String) {}
     public func teardown() {}
 }
@@ -354,7 +357,7 @@ public final class LauncherModel {
     // MARK: Footer
 
     var footerPrimaryTitle: String? {
-        guard previewURL == nil, let result = top.selectedResult else { return nil }
+        guard previewURL == nil, actionsVisible || top.showsPrimaryHint, let result = top.selectedResult else { return nil }
         let actions = actionsVisible ? filteredActions : result.actions
         let index = actionsVisible ? actionSelection : 0
         return actions.indices.contains(index) ? actions[index].title : nil

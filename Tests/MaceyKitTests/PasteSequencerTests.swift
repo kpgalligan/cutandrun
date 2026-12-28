@@ -188,6 +188,16 @@ struct PasteSequencerTests {
         #expect(rig.written == ["b", "image", "a"])
     }
 
+    @Test func editedAndRenamedClipsKeepTheirPlace() async throws {
+        let rig = SequenceRig(texts: ["a", "b", "c"])
+        await rig.press()
+        #expect(rig.store.update(id: try rig.id(of: "b"), name: nil, text: "edited") == nil)
+        #expect(rig.store.update(id: try rig.id(of: "c"), name: "Named", text: nil) == nil)
+        await rig.press()
+        await rig.press()
+        #expect(rig.written == ["c", "edited", "a"] && rig.reports.isEmpty)
+    }
+
     // MARK: Waits
 
     @Test func queuedPressesPasteInOrderWithAWaitAfterEach() async {

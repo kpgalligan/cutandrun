@@ -179,7 +179,9 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         let result = try #require(screen.selectedResult)
         #expect(result.actions.first?.title == "Paste to Safari")
-        #expect(result.actions.map(\.id) == ["paste", "copy", "pin", "create-snippet", "delete", "clear", "turn-off"])
+        #expect(result.actions.map(\.id) == [
+            "paste", "copy", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
+        ])
 
         model.performPrimary()
 
@@ -384,7 +386,9 @@ struct ClipboardScreenModelTests {
         record(["hello"])
         let screen = try open()
         #expect(screen.target == nil)
-        #expect(actionIDs(screen) == ["copy", "pin", "create-snippet", "delete", "clear", "turn-off"])
+        #expect(actionIDs(screen) == [
+            "copy", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
+        ])
 
         model.performPrimary()
 
@@ -464,7 +468,7 @@ struct ClipboardScreenModelTests {
 
     private let html = Data("<b>hello</b>".utf8)
     private var formatted: ClipPayload { .formattedText("hello", rtf: nil, html: html) }
-    private let tail = ["pin", "create-snippet", "delete", "clear", "turn-off"]
+    private let tail = ["pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off"]
 
     private func recordFormatted() {
         store.isEnabled = true
@@ -855,7 +859,7 @@ struct ClipboardScreenModelTests {
         let labels = actions.map { "\($0.id): \(model.keyLabel(for: $0) ?? "-")" }
         #expect(labels == [
             "paste: -", "copy: Cmd Return", "paste-plain: Shift Return", "copy-plain: -", "pin: Cmd P",
-            "create-snippet: -", "delete: Cmd D", "clear: -", "turn-off: -",
+            "edit: Cmd E", "rename: Cmd R", "create-snippet: -", "delete: Cmd D", "clear: -", "turn-off: -",
         ])
         #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: "Cmd P") == "Pin, Cmd P")
         #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: nil) == "Pin")
@@ -942,7 +946,7 @@ struct ClipboardScreenModelTests {
         let before = store.history
         let screen = try open()
         #expect(actionIDs(screen) == [
-            "paste", "copy", "pin", "open", "create-snippet", "delete", "clear", "turn-off",
+            "paste", "copy", "pin", "open", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
         ])
         #expect(openTitle(screen) == "Open in Browser")
         #expect(model.performShortcut("o"))
@@ -1115,11 +1119,11 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         #expect(leadingTitles(screen) == ["Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text"])
         #expect(actionIDs(screen) == [
-            "paste", "copy", "paste-plain", "copy-plain", "pin", "open", "delete", "clear", "turn-off",
+            "paste", "copy", "paste-plain", "copy-plain", "pin", "open", "rename", "delete", "clear", "turn-off",
         ])
         let copyText = try #require(screen.selectedResult?.actions.first { $0.id == "copy-plain" })
         #expect(model.keyLabel(for: copyText) == "Cmd T")
-        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "d"])
+        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d"])
         #expect(model.footerPrimaryTitle == "Paste to Safari")
         #expect(model.footerShortcuts.map(\.title) == ["Copy Text"] && model.footerAlternateTitle == nil)
 
@@ -1159,7 +1163,7 @@ struct ClipboardScreenModelTests {
         let item = try recordImage(text: nil)
         let screen = try open()
         func hasNone() {
-            #expect(actionIDs(screen) == ["paste", "copy", "pin", "open", "delete", "clear", "turn-off"])
+            #expect(actionIDs(screen) == ["paste", "copy", "pin", "open", "rename", "delete", "clear", "turn-off"])
             #expect(!model.performShortcut("t"))
             #expect(model.footerAlternateTitle == "Copy" && model.footerShortcuts.isEmpty)
         }
@@ -1360,6 +1364,75 @@ struct ClipboardScreenModelTests {
         }
         #expect(store.isEnabled)
         #expect(clipboard.writes.isEmpty && paster.pasted.isEmpty && dismissals == 0)
+    }
+
+    // MARK: Edit and rename
+
+    @Test func editAndRenameOpenTheEditor() throws {
+        recordFormatted()
+        let item = try #require(store.history.items.first)
+        let screen = try open()
+        #expect(screen.shortcuts.map(\.key) == [ScreenShortcut.shiftReturn, "p", "e", "r", "d"])
+        let actions = try #require(screen.selectedResult?.actions)
+        #expect(actions.first { $0.id == "edit" } == ResultAction(
+            id: "edit", title: "Edit Clip", effect: .pushScreen(.clipEditor, query: "edit:\(item.id.uuidString)")
+        ))
+        #expect(actions.first { $0.id == "rename" } == ResultAction(
+            id: "rename", title: "Rename Clip", effect: .pushScreen(.clipEditor, query: "rename:\(item.id.uuidString)")
+        ))
+        #expect(model.footerShortcuts.map(\.title) == ["Paste Plain Text"])
+    }
+
+    @Test func imagesAndFilesAreOnlyNamed() throws {
+        store.isEnabled = true
+        store.record(.files(["/tmp/a"]), source: nil, at: now - 60)
+        _ = try recordImage()
+        let screen = try open()
+        let notices = [
+            "An image cannot be edited, only named. Press Cmd R to name it.",
+            "Copied files cannot be edited, only named. Press Cmd R to name the clip.",
+        ]
+        for notice in notices {
+            #expect(actionIDs(screen).contains("rename") && !actionIDs(screen).contains("edit"))
+            #expect(screen.notice == nil)
+            #expect(model.performShortcut("e"))
+            #expect(screen.notice == notice && model.top === screen && dismissals == 0)
+            screen.moveSelection(by: 1)
+        }
+        // With the list open, a key no row shows does nothing.
+        model.actionsVisible = true
+        #expect(!model.performShortcut("e") && screen.notice == nil)
+    }
+
+    @Test func draftNoticeAndItsPlace() throws {
+        record(["hello"])
+        let text = try #require(store.history.items.first)
+        let image = try recordImage(text: nil)
+        store.setEditDraft(ClipEditDraft(name: "a", text: "b"), id: text.id)
+        store.setEditDraft(ClipEditDraft(name: "a", text: ""), id: image.id)
+        let screen = try open()
+        model.query = "image"
+        #expect(screen.unreadNotice != nil)
+        #expect(screen.notice == "This clip has unsaved changes. Press Cmd R to continue.")
+        #expect(model.performShortcut("e"))
+        #expect(screen.notice == "An image cannot be edited, only named. Press Cmd R to name it.")
+        model.query = "hello"
+        #expect(screen.notice == "This clip has unsaved changes. Press Cmd E to continue.")
+        clipboard.accessState = .denied
+        #expect(screen.notice == screen.accessNotice)
+        clipboard.accessState = .allowed
+        store.isEnabled = false
+        #expect(screen.notice == nil)
+    }
+
+    @Test func nameIsSearchedAndTitlesTheClip() throws {
+        record(["hello", "other"])
+        let hello = try #require(store.history.items.last)
+        store.update(id: hello.id, name: "Greeting", text: nil)
+        let screen = try open()
+        model.query = "greet"
+        #expect(screen.sections.flatMap(\.items).map(\.id) == [hello.id])
+        #expect(screen.selectedResult?.title == "Greeting")
     }
 
     // MARK: Pin, delete, clear

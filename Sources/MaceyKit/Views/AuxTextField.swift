@@ -120,7 +120,7 @@ struct AuxTextField: NSViewRepresentable {
 }
 
 @MainActor
-private protocol FocusReportingField: NSTextField {
+protocol FocusReportingField: NSView {
     var onFocus: (@MainActor () -> Void)? { get set }
 }
 

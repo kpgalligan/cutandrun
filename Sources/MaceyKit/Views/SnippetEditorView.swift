@@ -110,6 +110,17 @@ struct SnippetEditorView: View {
     }
 }
 
+private final class BodyTextView: NSTextView, FocusReportingField {
+    /// Called after the text takes keyboard focus.
+    var onFocus: (@MainActor () -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onFocus?()
+        return true
+    }
+}
+
 /// A plain-text, multi-line editor for the snippet body. Return and arrow keys are the text view's
 /// own unless the action list is open; Tab, Shift-Tab and Esc go to `LauncherModel`.
 struct SnippetBodyEditor: NSViewRepresentable {
@@ -117,13 +128,14 @@ struct SnippetBodyEditor: NSViewRepresentable {
     let text: String
     let wantsFocus: Bool
     let onChange: @MainActor (String) -> Void
+    var onFocus: (@MainActor () -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(model: model, onChange: onChange)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
+        let scrollView = BodyTextView.scrollableTextView()
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
@@ -151,6 +163,7 @@ struct SnippetBodyEditor: NSViewRepresentable {
             textView.string = text
             textView.delegate = context.coordinator
         }
+        (scrollView.documentView as? BodyTextView)?.onFocus = onFocus
         context.coordinator.wantsFocus = wantsFocus
         if wantsFocus {
             if let editor = scrollView.documentView { model.focusAuxiliaryEditor(editor) }
@@ -161,6 +174,7 @@ struct SnippetBodyEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.model = model
         context.coordinator.onChange = onChange
+        (scrollView.documentView as? BodyTextView)?.onFocus = onFocus
         if let textView = scrollView.documentView as? NSTextView, textView.string != text {
             textView.string = text
         }

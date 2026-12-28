@@ -10,6 +10,17 @@ public struct ClipboardUsage: Equatable, Sendable {
     public let imageBytes: Int
 }
 
+/// The fields of a clip edit that is not saved yet.
+public struct ClipEditDraft: Equatable, Sendable {
+    public var name: String
+    public var text: String
+
+    public init(name: String, text: String) {
+        self.name = name
+        self.text = text
+    }
+}
+
 /// Persists `ClipboardHistory` as JSON, written atomically after every change, with images as
 /// PNG files and copied RTF and HTML beside it. Records nothing while clipboard history is off.
 @MainActor
@@ -50,6 +61,8 @@ public final class ClipboardStore {
     public private(set) var revision = 0
     /// Goes up by one each time `record` saves a copy, new or merged. Nothing else changes it.
     @ObservationIgnored public private(set) var copiesRecorded = 0
+    /// Unsaved clip edits, in memory only. Every key is the id of a clip in `history`.
+    @ObservationIgnored private(set) var editDrafts: [UUID: ClipEditDraft] = [:]
     public private(set) var limit: ClipboardLimit
     public private(set) var imageLimit: ClipboardImageLimit
     private var storedEnabled: Bool
@@ -326,6 +339,23 @@ public final class ClipboardStore {
         commit(candidate)
     }
 
+    /// Keeps the unsaved edit of the clip `id`; nil removes it. Nothing is kept for a clip that is gone.
+    func setEditDraft(_ draft: ClipEditDraft?, id: UUID) {
+        guard draft == nil || history.items.contains(where: { $0.id == id }) else { return }
+        editDrafts[id] = draft
+    }
+
+    /// Names the clip `id` and, unless `text` is nil, replaces its text. Returns nil on success, which
+    /// also removes the clip's draft. On a problem the history and the draft are unchanged.
+    @discardableResult
+    public func update(id: UUID, name: String?, text: String?) -> ClipEditProblem? {
+        var candidate = history
+        if let problem = candidate.update(id: id, name: name, text: text) { return problem }
+        if candidate != history, !commit(candidate) { return .notSaved }
+        editDrafts[id] = nil
+        return nil
+    }
+
     /// Moves a pasted item to the top of the list.
     public func moveToTop(id: UUID, at date: Date) {
         var candidate = history
@@ -494,8 +524,8 @@ public final class ClipboardStore {
         return true
     }
 
-    /// Saves `candidate`, then deletes the files only the previous history used. `created` names the
-    /// files written for this change, which are deleted when it fails.
+    /// Saves `candidate`, then deletes the files only the previous history used and the edit drafts of
+    /// clips that are gone. `created` names the files written for this change, which are deleted when it fails.
     @discardableResult
     private func commit(_ candidate: ClipboardHistory, created: Set<String> = []) -> Bool {
         do {
@@ -508,6 +538,10 @@ public final class ClipboardStore {
         }
         let previous = Self.referencedFiles(history)
         history = candidate
+        if !editDrafts.isEmpty {
+            let ids = Set(history.items.map(\.id))
+            editDrafts = editDrafts.filter { ids.contains($0.key) }
+        }
         revision += 1
         deleteUnreferencedFiles(previous.union(created))
         return true

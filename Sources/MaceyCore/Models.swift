@@ -32,6 +32,7 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let clipboardHistory = ScreenID(rawValue: "macey.clipboard-history")
     public static let snippets = ScreenID(rawValue: "macey.snippets")
     public static let snippetEditor = ScreenID(rawValue: "macey.snippet-editor")
+    public static let clipEditor = ScreenID(rawValue: "macey.clip-editor")
     public static let windowManagement = ScreenID(rawValue: "macey.window-management")
     public static let windowSwitcher = ScreenID(rawValue: "macey.switch-windows")
     public static let savedLayouts = ScreenID(rawValue: "macey.saved-layouts")

@@ -209,6 +209,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         list.select(id: savedID)
                     }
                 }
+            case .clipEditor:
+                return ClipEditorModel.make(
+                    query: query,
+                    store: clipboardStore,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster,
+                    pasteSettings: pasteSettings,
+                    dismiss: { weakModel?.onDismiss?() },
+                    askForAccess: { weakModel?.push(.pasteAccess, query: "") },
+                    onClose: { weakModel?.pop() }
+                )
             case .windowManagement:
                 return WindowsScreenModel(
                     query: query,
@@ -234,7 +247,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .directoryBrowser:
                 return DirectoryBrowserScreenModel(path: query, listing: directories)
             case .pasteAccess:
-                // The list screen being pasted from is still on top here.
+                // The list or clip editor being pasted from is still on top here.
                 return PasteAccessScreenModel.make(
                     source: weakModel?.top, permission: permission, settings: pasteSettings,
                     plainText: query == PasteAccessScreenModel.plainTextQuery

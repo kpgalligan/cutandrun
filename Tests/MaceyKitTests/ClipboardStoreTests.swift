@@ -1304,6 +1304,108 @@ struct ClipboardStoreTests {
         #expect(fixture.formatFiles.isEmpty)
     }
 
+    // MARK: Edit and rename
+
+    /// Makes every save fail until `history.json` is removed.
+    private func breakSaving() throws {
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    }
+
+    private func id(of text: String, in store: ClipboardStore) throws -> UUID {
+        try #require(store.history.items.first { $0.text == text }?.id)
+    }
+
+    private let draft = ClipEditDraft(name: "Name", text: "draft")
+
+    @Test func editIsSavedOnceAndReloads() throws {
+        let store = enabledStore()
+        store.record(.text("hello"), source: safari, at: now)
+        let id = try id(of: "hello", in: store)
+        store.setEditDraft(draft, id: id)
+        let (revision, copies) = (store.revision, store.copiesRecorded)
+        #expect(store.update(id: id, name: "Greeting", text: "edited") == nil)
+        #expect(store.revision == revision + 1 && store.copiesRecorded == copies)
+        #expect(store.editDrafts.isEmpty)
+        let reloaded = makeStore().history
+        #expect(reloaded == store.history)
+        #expect(reloaded.items.map(\.text) == ["edited"] && reloaded.items.map(\.name) == ["Greeting"])
+    }
+
+    @Test func editRemovesFormatFilesNoOtherClipUses() throws {
+        let store = enabledStore()
+        store.record(.formattedText("one", rtf: rtf, html: html), source: nil, at: now)
+        store.record(.formattedText("two", rtf: rtf, html: nil), source: nil, at: now)
+        #expect(store.update(id: try id(of: "one", in: store), name: "Named", text: "one") == nil)
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted())
+        #expect(store.update(id: try id(of: "one", in: store), name: "Named", text: "edited") == nil)
+        #expect(fixture.formatFiles == [rtfName])
+        #expect(store.update(id: try id(of: "two", in: store), name: nil, text: "edited too") == nil)
+        #expect(fixture.formatFiles.isEmpty)
+    }
+
+    @Test func failedEditChangesNothing() throws {
+        let store = enabledStore()
+        store.record(.formattedText("hello", rtf: rtf, html: html), source: nil, at: now)
+        let id = try id(of: "hello", in: store)
+        store.setEditDraft(draft, id: id)
+        let (before, revision) = (store.history, store.revision)
+        try breakSaving()
+        #expect(store.update(id: id, name: "Name", text: "draft") == .notSaved)
+        #expect(store.update(id: id, name: "Name", text: " ") == .empty)
+        #expect(store.history == before && store.revision == revision)
+        #expect(fixture.formatFiles == [rtfName, htmlName].sorted())
+        #expect(store.editDrafts == [id: draft])
+
+        try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("history.json"))
+        #expect(store.update(id: id, name: "Name", text: "draft") == nil)
+        #expect(fixture.formatFiles.isEmpty && store.editDrafts.isEmpty)
+    }
+
+    @Test func updateWithoutAChangeOnlyRemovesTheDraft() throws {
+        let store = enabledStore()
+        store.record(.text("hello"), source: nil, at: now)
+        let id = try id(of: "hello", in: store)
+        store.setEditDraft(draft, id: id)
+        let revision = store.revision
+        #expect(store.update(id: id, name: " ", text: "hello") == nil)
+        #expect(store.revision == revision && store.editDrafts.isEmpty)
+    }
+
+    @Test func draftsGoWithTheirClips() throws {
+        let store = enabledStore()
+        for text in ["pinned", "a", "b"] { store.record(.text(text), source: nil, at: now) }
+        let pinned = try id(of: "pinned", in: store)
+        store.setPinned(true, id: pinned)
+        for item in store.history.items { store.setEditDraft(draft, id: item.id) }
+        #expect(store.editDrafts.count == 3)
+        store.remove(id: try id(of: "a", in: store))
+        #expect(Set(store.editDrafts.keys) == [pinned, try id(of: "b", in: store)])
+        store.clearUnpinned()
+        #expect(store.editDrafts == [pinned: draft])
+
+        store.record(.text("oldest"), source: nil, at: now)
+        store.setEditDraft(draft, id: try id(of: "oldest", in: store))
+        for index in 1..<ClipboardHistory.unpinnedLimit {
+            store.record(.text("item \(index)"), source: nil, at: now)
+        }
+        #expect(store.editDrafts.count == 2)
+        store.record(.text("last"), source: nil, at: now)
+        #expect(store.editDrafts == [pinned: draft])
+    }
+
+    @Test func noDraftForAClipThatIsNotThere() throws {
+        let store = enabledStore()
+        store.record(.text("hello"), source: nil, at: now)
+        store.setEditDraft(draft, id: UUID())
+        #expect(store.editDrafts.isEmpty)
+        let id = try id(of: "hello", in: store)
+        store.setEditDraft(draft, id: id)
+        store.setEditDraft(nil, id: id)
+        #expect(store.editDrafts.isEmpty)
+    }
+
     // MARK: SystemClipboard
 
     @Test func formattedTextIsRead() {

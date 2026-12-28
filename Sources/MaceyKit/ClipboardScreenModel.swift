@@ -11,6 +11,8 @@ public enum ClipboardCommand {
     public static let pin = "pin"
     public static let unpin = "unpin"
     public static let open = "open"
+    public static let edit = "edit"
+    public static let rename = "rename"
     public static let createSnippet = "create-snippet"
     public static let delete = "delete"
     public static let clear = "clear"
@@ -52,6 +54,9 @@ public final class ClipboardScreenModel: ScreenModel {
     @ObservationIgnored private var shownID: UUID?
     /// What the last Open of the clip `id` said. `confirms` when the next Open goes ahead.
     private var openAttempt: (id: UUID, notice: String, confirms: Bool)?
+    /// The image or file clip Edit was refused for, and its draft then. The notice goes when its name or
+    /// draft changes.
+    private var refusedEdit: (item: ClipItem, draft: ClipEditDraft?)?
     /// Set by the preview that is on screen; gets -1 for Page Up and 1 for Page Down.
     @ObservationIgnored var onScrollPreview: (@MainActor (Int) -> Void)?
 
@@ -127,6 +132,21 @@ public final class ClipboardScreenModel: ScreenModel {
         return openAttempt.notice
     }
 
+    /// Says that the selected image or file clip cannot be edited.
+    private var refusedEditNotice: String? {
+        guard store.isEnabled, let refusedEdit, let item = selectedItem, item.id == refusedEdit.item.id,
+              item.name == refusedEdit.item.name, store.editDrafts[item.id] == refusedEdit.draft else { return nil }
+        return item.kind == .image
+            ? "An image cannot be edited, only named. Press Cmd R to name it."
+            : "Copied files cannot be edited, only named. Press Cmd R to name the clip."
+    }
+
+    /// Says that the selected clip has an edit that is not saved.
+    private var draftNotice: String? {
+        guard store.isEnabled, let item = selectedItem, store.editDrafts[item.id] != nil else { return nil }
+        return "This clip has unsaved changes. Press Cmd \(item.isEditable ? "E" : "R") to continue."
+    }
+
     /// Says that a search cannot find the images whose text is not read yet.
     public var unreadNotice: String? {
         guard store.isEnabled, filter == .all || filter == .images,
@@ -138,9 +158,9 @@ public final class ClipboardScreenModel: ScreenModel {
     }
 
     public var notice: String? {
-        if let openNotice { return openNotice }
+        if let notice = openNotice ?? refusedEditNotice { return notice }
         guard clipboard.accessState == .allowed else { return accessNotice }
-        return unreadNotice ?? accessNotice
+        return draftNotice ?? unreadNotice ?? accessNotice
     }
 
     /// What the preview says about the text of an image that has none to show.
@@ -208,6 +228,10 @@ public final class ClipboardScreenModel: ScreenModel {
         if let open = openAction(item) {
             actions.append(open)
         }
+        if item.isEditable {
+            actions.append(editAction(item))
+        }
+        actions.append(renameAction(item))
         if item.snippetText != nil {
             actions.append(ResultAction(
                 id: ClipboardCommand.createSnippet,
@@ -267,6 +291,8 @@ public final class ClipboardScreenModel: ScreenModel {
         if let open = openAction(item) {
             shortcuts.append(ScreenShortcut(key: "o", title: "Open", action: open, showsHint: false))
         }
+        shortcuts.append(ScreenShortcut(key: "e", title: "Edit", action: editAction(item), showsHint: false))
+        shortcuts.append(ScreenShortcut(key: "r", title: "Rename", action: renameAction(item), showsHint: false))
         shortcuts.append(ScreenShortcut(key: "d", title: "Delete", action: deleteAction, showsHint: false))
         return shortcuts
     }
@@ -281,6 +307,7 @@ public final class ClipboardScreenModel: ScreenModel {
 
     public func moveSelection(by delta: Int) {
         openAttempt = nil
+        refusedEdit = nil
         let items = flatItems
         guard !items.isEmpty else { return }
         let current = selectedItem.flatMap { item in items.firstIndex { $0.id == item.id } } ?? 0
@@ -290,6 +317,7 @@ public final class ClipboardScreenModel: ScreenModel {
 
     public func select(id: UUID) {
         openAttempt = nil
+        refusedEdit = nil
         guard flatItems.contains(where: { $0.id == id }) else { return }
         selectedID = id
     }
@@ -317,6 +345,8 @@ public final class ClipboardScreenModel: ScreenModel {
             store.setPinned(false, id: item.id)
         case ClipboardCommand.open:
             openSelection()
+        case ClipboardCommand.edit:
+            refuseEdit()
         case ClipboardCommand.delete:
             delete()
         case ClipboardCommand.clear:
@@ -407,6 +437,30 @@ public final class ClipboardScreenModel: ScreenModel {
             : command(ClipboardCommand.pin, "Pin")
     }
 
+    /// On image and file clips it only says that they cannot be edited.
+    private func editAction(_ item: ClipItem) -> ResultAction {
+        guard item.isEditable else { return command(ClipboardCommand.edit, "Edit Clip") }
+        return ResultAction(
+            id: ClipboardCommand.edit,
+            title: "Edit Clip",
+            effect: .pushScreen(.clipEditor, query: ClipEditorModel.editPrefix + item.id.uuidString)
+        )
+    }
+
+    private func renameAction(_ item: ClipItem) -> ResultAction {
+        ResultAction(
+            id: ClipboardCommand.rename,
+            title: "Rename Clip",
+            effect: .pushScreen(.clipEditor, query: ClipEditorModel.renamePrefix + item.id.uuidString)
+        )
+    }
+
+    private func refuseEdit() {
+        guard store.isEnabled, let item = selectedItem, !item.isEditable else { return }
+        openAttempt = nil
+        refusedEdit = (item, store.editDrafts[item.id])
+    }
+
     private var deleteAction: ResultAction {
         command(ClipboardCommand.delete, "Delete")
     }
@@ -491,6 +545,7 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private func finishOpening(_ urls: [URL]) {
         openAttempt = nil
+        refusedEdit = nil
         open(urls)
         dismiss()
     }
@@ -502,6 +557,7 @@ public final class ClipboardScreenModel: ScreenModel {
 
     private func selectFirst() {
         openAttempt = nil
+        refusedEdit = nil
         shownID = nil
         selectedID = flatItems.first?.id
     }

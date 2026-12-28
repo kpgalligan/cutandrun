@@ -95,6 +95,8 @@ struct LauncherRootView: View {
             SnippetsView(model: model, screen: snippetsScreen)
         } else if let editor = model.top as? SnippetEditorModel {
             SnippetEditorView(model: model, editor: editor)
+        } else if let clipEditor = model.top as? ClipEditorModel {
+            ClipEditorView(model: model, editor: clipEditor)
         } else if let windowsScreen = model.top as? WindowsScreenModel {
             WindowsView(model: model, screen: windowsScreen)
         } else if let switcher = model.top as? WindowSwitcherScreenModel {

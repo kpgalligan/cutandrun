@@ -76,6 +76,11 @@ struct SearchTextField: NSViewRepresentable {
         }
         if field.placeholderAttributedString?.string != placeholder {
             field.placeholderAttributedString = placeholderString(placeholder)
+            context.coordinator.placeholderIsStale = !text.isEmpty
+        } else if text.isEmpty, context.coordinator.placeholderIsStale {
+            field.placeholderAttributedString = nil
+            field.placeholderAttributedString = placeholderString(placeholder)
+            context.coordinator.placeholderIsStale = false
         }
         field.wantsFocus = wantsFocus
         if wantsFocus, !context.coordinator.wantsFocus || screenDepth != context.coordinator.screenDepth {
@@ -103,6 +108,9 @@ struct SearchTextField: NSViewRepresentable {
         var model: LauncherModel
         var wantsFocus = false
         var screenDepth = 0
+        /// The placeholder changed while the field had text. The field editor then still shows the old one
+        /// once the text is gone, until it is set again.
+        var placeholderIsStale = false
 
         init(model: LauncherModel) {
             self.model = model
@@ -125,8 +133,13 @@ struct SearchTextField: NSViewRepresentable {
             return model.performShortcut(key, isRepeat: event.isARepeat)
         }
 
-        /// Gives focus back to a script's text argument, as after a click in the search bar.
+        /// Tells the clip editor that its name has the keyboard, and gives focus back to a script's text
+        /// argument, as after a click in the search bar.
         func fieldDidTakeFocus() {
+            if !model.actionsVisible, let editor = model.top as? ClipEditorModel {
+                editor.nameDidTakeFocus()
+                return
+            }
             guard !model.actionsVisible, let script = model.top as? ScriptInputScreenModel,
                   !script.searchFieldHasFocus else { return }
             script.requestArgumentFocus()
@@ -143,7 +156,7 @@ struct SearchTextField: NSViewRepresentable {
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
-            if [.scriptInput, .pasteAccess, .clipboardHistory].contains(model.topScreenID),
+            if [.scriptInput, .pasteAccess, .clipboardHistory, .clipEditor].contains(model.topScreenID),
                let event, event.type == .keyDown, event.isARepeat {
                 return true
             }
@@ -261,6 +274,9 @@ struct SearchBar: View {
         }
         if let editor = model.top as? SnippetEditorModel {
             return editor.focus == .name
+        }
+        if let clipEditor = model.top as? ClipEditorModel {
+            return clipEditor.focus == .name
         }
         if let script = model.top as? ScriptInputScreenModel {
             return script.searchFieldHasFocus

@@ -207,12 +207,13 @@ struct ClipboardHistoryTests {
         field.range(of: needle, options: .caseInsensitive) != nil
     }
 
-    /// The ids `range(of:options: .caseInsensitive)` finds in the three searched fields.
+    /// The ids `range(of:options: .caseInsensitive)` finds in the searched fields.
     private func reference(_ history: ClipboardHistory, _ query: String) -> Set<UUID> {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return Set(history.items.filter { item in
             needle.isEmpty || containsAsFoundation(item.text, needle)
                 || item.sourceApp.map { containsAsFoundation($0, needle) } == true
+                || item.name.map { containsAsFoundation($0, needle) } == true
                 || containsAsFoundation(item.kind.label, needle)
         }.map(\.id))
     }
@@ -232,7 +233,8 @@ struct ClipboardHistoryTests {
         ("A\u{FE0F}", "a"), ("ok \u{1F44D}\u{1F3FD} done", "done"), ("a\r\nb", "a\rb"),
     ])
     func searchAgreesWithFoundation(clip: String, query: String) {
-        for history in [history([text(clip, at: now)]), history([text("x", at: now, app: clip)])] {
+        let named = ClipItem(kind: .text, text: "x", name: clip, copiedAt: now)
+        for history in [history([text(clip, at: now)]), history([text("x", at: now, app: clip)]), history([named])] {
             #expect(listed(history, query) == reference(history, query))
         }
     }
@@ -665,6 +667,132 @@ struct ClipboardHistoryTests {
         #expect(excerpt("words", " \n") == nil)
         #expect(excerpt(nil, "words") == nil && excerpt("", "words") == nil)
         #expect(text("words", at: now).imageTextExcerpt(matching: "words") == nil)
+    }
+
+    // MARK: Edit and rename
+
+    private func named(_ text: String, _ name: String?, kind: ClipKind = .text) -> ClipItem {
+        ClipItem(kind: kind, text: text, name: name, copiedAt: now)
+    }
+
+    @Test func nameKeyIsOptional() throws {
+        let old = try JSONDecoder().decode(ClipboardHistory.self, from: Data(Self.oldFile.utf8))
+        #expect(old.items.allSatisfy { $0.name == nil })
+        func keys(_ item: ClipItem) throws -> Set<String> {
+            let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))
+            return Set(try #require(object as? [String: Any]).keys)
+        }
+        // The keys 0.1.3 writes.
+        let known: Set = [
+            "id", "kind", "text", "imageFile", "pixelWidth", "pixelHeight", "rtfFile", "htmlFile", "imageText",
+            "imageTextFailed", "sourceApp", "copiedAt", "pinned",
+        ]
+        #expect(try keys(named("a", nil)) == ["id", "kind", "text", "copiedAt", "pinned"])
+        let full = ClipItem(
+            kind: .image, text: "", imageFile: "a.png", pixelWidth: 1, pixelHeight: 1, rtfFile: "a.rtf",
+            htmlFile: "a.html", imageText: "a", imageTextFailed: true, name: "Name", sourceApp: "Notes", copiedAt: now
+        )
+        #expect(try keys(full) == known.union(["name"]))
+        #expect(try JSONDecoder().decode(ClipItem.self, from: JSONEncoder().encode(full)) == full)
+    }
+
+    @Test func namesAreCleaned() {
+        #expect(ClipItem.cleanedName(nil) == nil && ClipItem.cleanedName(" \n\t") == nil)
+        #expect(ClipItem.cleanedName("  My \n\t name ") == "My name")
+        let limit = ClipboardHistory.maxNameLength
+        #expect(limit == 120)
+        #expect(ClipItem.cleanedName(String(repeating: "\u{E9}", count: limit + 1))?.count == limit)
+        let cut = String(repeating: "a", count: limit - 1)
+        #expect(ClipItem.cleanedName(cut + " b") == cut)
+    }
+
+    @Test func nameIsTheTitleAndTheFirstDetail() {
+        for kind in ClipKind.allCases {
+            let item = named("a", "My name", kind: kind)
+            #expect(item.rowTitle == "My name")
+            #expect(item.details(now: now, calendar: calendar).first == ClipDetail(label: "Name", value: "My name"))
+            #expect(item.contentKey == named("a", nil, kind: kind).contentKey)
+            #expect(item.isEditable == (kind != .image && kind != .file))
+        }
+        #expect(!named("a", nil).details(now: now, calendar: calendar).contains { $0.label == "Name" })
+    }
+
+    @Test func recopiedClipKeepsItsName() {
+        var history = history([named("a", "My name"), text("b", at: now)])
+        history.insert(text("a", at: now + 1))
+        #expect(history.items.count == 2 && history.items[0].name == "My name")
+    }
+
+    @Test func updateChangesOnlyTheTextAndItsFormatting() {
+        let item = ClipItem(
+            kind: .text, text: "a", rtfFile: "1.rtf", htmlFile: "1.html", name: "Old", sourceApp: "Notes",
+            copiedAt: now - day * 100, pinned: true
+        )
+        var history = history([text("first", at: now), item, text("last", at: now)])
+        let before = history
+
+        let renamed = history.update(id: item.id, name: " New  name ", text: "a")
+        #expect(renamed == nil)
+        var expected = item
+        expected.name = "New name"
+        #expect(history.items == [before.items[0], expected, before.items[2]])
+
+        let edited = history.update(id: item.id, name: "", text: " edited\n")
+        #expect(edited == nil)
+        expected.name = nil
+        expected.text = " edited\n"
+        expected.rtfFile = nil
+        expected.htmlFile = nil
+        #expect(history.items == [before.items[0], expected, before.items[2]])
+    }
+
+    @Test func updateWorksOutTheKind() {
+        let cases: [(old: ClipKind, text: String, new: ClipKind)] = [
+            (.text, "#fff", .color), (.text, "https://a.example", .link), (.text, "f(\n  a,\n);", .code),
+            (.link, "plain", .text), (.color, "plain", .text), (.code, "plain", .code), (.code, "#fff", .color),
+        ]
+        for (old, new, kind) in cases {
+            var history = history([text("a", at: now, kind: old)])
+            let problem = history.update(id: history.items[0].id, name: nil, text: new)
+            #expect(problem == nil && history.items[0].kind == kind, "\(old) \(new)")
+        }
+    }
+
+    @Test func updateProblemsChangeNothing() {
+        let limit = ClipboardHistory.maxTextLength
+        let clip = text("a", at: now)
+        let file = text("/tmp/a", at: now, kind: .file)
+        let picture = image("a.png", at: now)
+        var history = history([clip, text("b", at: now), file, picture])
+        let before = history
+        let cases: [(id: UUID, text: String?, problem: ClipEditProblem)] = [
+            (UUID(), nil, .missing), (UUID(), "new", .missing),
+            (file.id, "new", .notEditable), (picture.id, "new", .notEditable),
+            (clip.id, "", .empty), (clip.id, " \n\t", .empty),
+            (clip.id, String(repeating: "x", count: limit + 1), .tooLong), (clip.id, "b", .duplicate),
+        ]
+        for (id, text, expected) in cases {
+            let problem = history.update(id: id, name: "Name", text: text)
+            #expect(problem == expected && history == before)
+        }
+        // The path of a file clip is not the text of a text clip.
+        let path = history.update(id: clip.id, name: nil, text: "/tmp/a")
+        let longest = history.update(id: clip.id, name: nil, text: String(repeating: "x", count: limit))
+        #expect(path == nil && longest == nil)
+        for id in [file.id, picture.id] {
+            let problem = history.update(id: id, name: "Name", text: nil)
+            #expect(problem == nil)
+        }
+        #expect(history.items.map(\.name) == ["Name", "Name", nil, nil])
+    }
+
+    @Test func updateTrimsNothing() {
+        let half = String(repeating: "x", count: ClipboardHistory.maxTextLength)
+        let items = (0..<300).map { text("\($0)" + half.dropLast(3), at: now - day * 100) }
+        var history = ClipboardHistory()
+        for item in items { history.insert(item, textBudget: .max) }
+        let problem = history.update(id: items[0].id, name: nil, text: half)
+        #expect(problem == nil && history.items.count == 300)
     }
 
     // MARK: Catalog

@@ -11,6 +11,7 @@ private final class ClipPreviewTextView: NSTextView {
 final class ClipPreviewScrollView: NSScrollView {
     let textView: NSTextView
     private var shownID: UUID?
+    private var shownText: String?
     private var shownMonospaced: Bool?
 
     init() {
@@ -39,7 +40,7 @@ final class ClipPreviewScrollView: NSScrollView {
         fatalError("init(coder:) is not used")
     }
 
-    /// Shows `text` from the top. The same `id` again keeps the scroll offset.
+    /// Shows `text` from the top. The same `id` and text again keep the scroll offset.
     func show(id: UUID, text: String, monospaced: Bool) {
         if monospaced != shownMonospaced {
             shownMonospaced = monospaced
@@ -54,8 +55,9 @@ final class ClipPreviewScrollView: NSScrollView {
                 ? .monospacedSystemFont(ofSize: Theme.clipMonoFontSize, weight: .regular)
                 : .systemFont(ofSize: Theme.clipProseFontSize)
         }
-        guard id != shownID else { return }
+        guard id != shownID || text != shownText else { return }
         shownID = id
+        shownText = text
         textView.string = text
         contentView.scroll(to: .zero)
         reflectScrolledClipView(contentView)
