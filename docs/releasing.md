@@ -1,0 +1,124 @@
+# Releasing
+
+Published copies of Cut and Run update themselves through [Sparkle](https://sparkle-project.org). Each release is a signed and notarized `CutAndRun.dmg` on GitHub, with an `appcast.xml` that tells installed copies about it.
+
+## Release a version
+
+```sh
+git push origin main:publish
+```
+
+The first push creates the `publish` branch. Every push to it runs `.github/workflows/publish.yml`, which runs the tests, builds the Distribution configuration, signs it with Developer ID, notarizes it, signs the update and creates the GitHub release. Expect about 4 minutes for the tests and 10 for the archive, plus Apple's notarization. Those times are predictions until the first run.
+
+If a run fails, re-run it from GitHub. It keeps its version and replaces the files of a release it had already made.
+
+## Versions
+
+A version is the `VERSION` file plus the workflow's run number: `0.1` and run 7 make `0.1.7`, build 7. Installed copies compare the build number. Edit `VERSION` for a new major or minor version, and keep it to two numbers.
+
+Local builds have version "0", show "Local build" in Settings and never update.
+
+## Names that can never change
+
+Every shipped copy depends on these. Changing one leaves installed copies without updates.
+
+- The repository name, `kpgalligan/cutandrun`
+- The feed, `https://github.com/kpgalligan/cutandrun/releases/latest/download/appcast.xml`
+- The release files, `CutAndRun.dmg` and `appcast.xml`
+- The workflow's file name, `publish.yml`: GitHub counts runs per file, so a new name restarts the build number at 1
+- The bundle ID, `com.kgalligan.CutAndRun`
+- The Sparkle public key, `v0qZeH0YUq+E1zznO2RjbaKZcIMuKSWM1hfEAuz7otI=`
+
+## Secrets
+
+All eight are already in the repository's `publish` environment, which only the `publish` branch can use.
+
+| Secret | What it is |
+|---|---|
+| `DEVELOPER_ID_P12_BASE64` | The Developer ID Application certificate, exported as .p12 and base64-encoded |
+| `DEVELOPER_ID_P12_PASSWORD` | That file's password |
+| `KEYCHAIN_PASSWORD` | Any random text; it locks the run's temporary keychain |
+| `APPLE_TEAM_ID` | The Apple Developer team |
+| `ASC_KEY_ID` | The App Store Connect API key used to notarize |
+| `ASC_ISSUER_ID` | That key's issuer |
+| `ASC_KEY_P8_BASE64` | That key's .p8 file, base64-encoded |
+| `SPARKLE_ED_PRIVATE_KEY` | The private half of the Sparkle key |
+
+If the Sparkle secret is ever replaced, run `scripts/set_sparkle_secret.sh` to set it again from the login Keychain. The key itself must stay the same.
+
+**The Developer ID certificate expires on 2027-02-01.** After that, signing fails until `DEVELOPER_ID_P12_BASE64` and `DEVELOPER_ID_P12_PASSWORD` hold a new certificate. Copies already published keep running.
+
+## After the first release
+
+A copy you built and signed yourself with an Apple Development certificate is a different app to macOS than the published one. After replacing it with the published build, do this once:
+
+1. Remove Cut and Run from System Settings > Privacy & Security > Accessibility and grant it again. `tccutil reset Accessibility com.kgalligan.CutAndRun` clears the old entry.
+2. Choose Always Allow when the Keychain asks about the Anthropic API key.
+3. If Launch at login has stopped working, turn it off and on in Settings.
+
+These steps follow from how the two builds are signed. Nobody has performed them yet.
+
+To give local builds the published identity, set `CODE_SIGN_IDENTITY = Developer ID Application` in `Config/Signing.xcconfig.local`, along with your team.
+
+## After the second release
+
+This is the first real test of an update. Install version N, publish N+1, choose Check for Updates… and confirm that:
+
+- the update installs and the app relaunches as N+1;
+- Accessibility still works, for example by pasting from clipboard history;
+- Ask AI still has its API key.
+
+Published versions share one signing identity, so both should carry over.
+
+## Build memory
+
+The workflow runs on GitHub's `macos-26` runner: 3 CPUs, 7 GB of memory and 14 GB of storage (GitHub's hosted runner reference, 2026-12-27).
+
+Slaude's `Anthropic` module has 2,385 files. Compiled as one whole module, its compiler grows to 10.8 GB, and a universal build runs one for each architecture at once. That archive peaked at 20.2 GB, so four arguments on the archive command compile `Anthropic` file by file instead:
+
+```
+-jobs 3
+SWIFT_OPTIMIZATION_LEVEL=-O
+'SWIFT_COMPILATION_MODE=$(CR_SWIFT_MODE_$(TARGET_NAME):default=wholemodule)'
+CR_SWIFT_MODE_Anthropic=singlefile
+```
+
+The app's own modules still compile whole. `SWIFT_COMPILATION_MODE` had no effect without `SWIFT_OPTIMIZATION_LEVEL`.
+
+Measured from a clean build, ad-hoc signed and universal, on an M2 Max with 96 GB. Memory is the total for all of the build's processes.
+
+| Step | Time | Peak memory | Largest process | Disk |
+|---|---|---|---|---|
+| Archive without the arguments | 355 s | 20.2 GB | 10.8 GB | not recorded |
+| Archive with the arguments, 3 jobs | 350 s | 2.9 GB | 1.6 GB | 4.6 GB, plus 0.4 GB for the archive |
+| Compiling the tests, 3 jobs | 131 s | 1.7 GB | 0.9 GB | 2.1 GB |
+
+A run should write about 7.2 GB of the runner's 14 GB.
+
+If a later Slaude outgrows the runner, try these in order:
+
+1. `-jobs 1` in place of `-jobs 3`. Expect about a third of the speed. Not measured.
+2. `runs-on: macos-26-intel`, which has 14 GB. Not tried.
+3. `ARCHS=arm64`, which drops Intel Macs. That is the owner's decision.
+
+## What is checked, and where
+
+On your Mac, with no certificate:
+
+```sh
+swift test
+python3 scripts/appcast.py --selftest
+python3 scripts/updater_check.py --selftest
+python3 scripts/updater_check.py dist --release "build/Build/Products/Release/Cut and Run.app" --dist "build/Build/Products/Distribution/Cut and Run.app"
+```
+
+The last one needs both configurations built into `build` ([CLAUDE.md](../CLAUDE.md) has the Distribution command). It checks that Distribution alone loads Sparkle, with the right feed, key and signatures. Do not launch a Distribution build that is ad-hoc signed: macOS will not let it load Sparkle.
+
+Only the first release can prove:
+
+- that the tests and the archive fit in the runner's 7 GB, and how long they take;
+- the Developer ID signature on Sparkle's helper programs;
+- notarization, and that macOS opens the downloaded DMG;
+- the update signature made with the real key.
+
+Only the second can prove that an installed copy updates, relaunches and keeps its permissions.

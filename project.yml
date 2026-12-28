@@ -3,9 +3,18 @@ options:
   bundleIdPrefix: com.kgalligan
   deploymentTarget:
     macOS: "14.0"
+configs:
+  Debug: debug
+  Release: release
+  # What ships: Release plus the Sparkle updater. Only .github/workflows/publish.yml signs it.
+  Distribution: release
 packages:
   MaceyPackage:
     path: .
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    # Tag 2.10.1.
+    revision: ab7d71291238df6e0492143b120c9b696a35f603
 targets:
   CutAndRun:
     type: application
@@ -16,9 +25,11 @@ targets:
     dependencies:
       - package: MaceyPackage
         product: MaceyKit
+      - package: Sparkle
     configFiles:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig
+      Distribution: Config/Signing.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kgalligan.CutAndRun
@@ -26,15 +37,36 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Boppa Llewyn."
         MACOSX_DEPLOYMENT_TARGET: "14.0"
+        # The workflow sets both versions; "0" marks a local build, which never updates.
+        MARKETING_VERSION: "0"
+        CURRENT_PROJECT_VERSION: "0"
+        # Xcode merges the updater's keys in this file into the generated Info.plist.
+        INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: App/CutAndRun.entitlements
+        # Drops Sparkle's load command from builds that compile no updater.
+        OTHER_LDFLAGS: [-Xlinker, -dead_strip_dylibs]
         INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: "A script command you ran from Cut and Run wants to control another app."
         INFOPLIST_KEY_NSDesktopFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         INFOPLIST_KEY_NSDocumentsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         INFOPLIST_KEY_NSDownloadsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         ENABLE_APP_SANDBOX: NO
         SWIFT_VERSION: "6.0"
+      configs:
+        # Debug has no hardened runtime: ad-hoc signed, it could not load its own debug dylib.
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+        Distribution:
+          ENABLE_HARDENED_RUNTIME: YES
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SPARKLE_UPDATER"
+          # Both are fixed in every shipped copy (docs/releasing.md).
+          SPARKLE_FEED_URL: https://github.com/kpgalligan/cutandrun/releases/latest/download/appcast.xml
+          SPARKLE_PUBLIC_KEY: v0qZeH0YUq+E1zznO2RjbaKZcIMuKSWM1hfEAuz7otI=
 schemes:
   CutAndRun:
     build:
       targets:
         CutAndRun: all
+    archive:
+      config: Distribution

@@ -42,6 +42,30 @@ private final class FakeSystemShortcuts: SystemShortcutReading {
     }
 }
 
+/// Counts reads of the toggle and manual checks.
+@MainActor
+private final class FakeUpdater: AppUpdating {
+    let canCheckForUpdates = true
+    var automatic = true
+    private(set) var reads = 0
+    private(set) var checks = 0
+    var automaticallyChecksForUpdates: Bool {
+        get {
+            reads += 1
+            return automatic
+        }
+        set { automatic = newValue }
+    }
+    let pendingVersion: String? = nil
+    var onPendingChange: (@MainActor () -> Void)?
+
+    func start() {}
+
+    func checkForUpdates() {
+        checks += 1
+    }
+}
+
 private func binding(_ hotKey: HotKey) -> WindowHotKeyBinding {
     WindowHotKeyBinding(hotKey)
 }
@@ -446,7 +470,7 @@ struct SettingsModelTests {
         self.init(snippets: SnippetFixture())
     }
 
-    private init(snippets: SnippetFixture) {
+    private init(snippets: SnippetFixture, updater: FakeUpdater? = nil) {
         self.snippets = snippets
         let defaults = UserDefaults(suiteName: "MaceySettingsTests-\(UUID().uuidString)")!
         self.defaults = defaults
@@ -485,6 +509,8 @@ struct SettingsModelTests {
             loginItem: login,
             usage: UsageStore(fileURL: directory.appendingPathComponent("usage.json")),
             pasteSettings: PasteSettings(defaults: defaults),
+            updater: updater,
+            appVersion: "0.1.7 (7)",
             openKeyboardSettings: { keyboardSettingsOpens.count += 1 }
         )
         hotKeys.refresh()
@@ -518,6 +544,37 @@ struct SettingsModelTests {
         #expect(model.selectedModelID == "claude-haiku-5-5")
         #expect(systemShortcuts.reads == 1)
         #expect(permission.requests == 0)
+    }
+
+    // MARK: Updates
+
+    @Test func updaterIsReadOnReloadAndWrittenThrough() {
+        let updater = FakeUpdater()
+        let model = SettingsModelTests(snippets: SnippetFixture(), updater: updater).model
+        #expect(model.hasUpdater)
+        #expect(model.appVersion == "0.1.7 (7)")
+        #expect(updater.reads == 0)
+        #expect(!model.automaticUpdateChecks)
+
+        model.reload()
+        #expect(updater.reads == 1)
+        #expect(model.automaticUpdateChecks)
+
+        model.setAutomaticUpdateChecks(false)
+        #expect(!updater.automatic)
+        #expect(!model.automaticUpdateChecks)
+
+        #expect(updater.checks == 0)
+        model.checkForUpdates()
+        #expect(updater.checks == 1)
+    }
+
+    @Test func noUpdaterIsSafe() {
+        model.reload()
+        model.setAutomaticUpdateChecks(true)
+        model.checkForUpdates()
+        #expect(!model.hasUpdater)
+        #expect(!model.automaticUpdateChecks)
     }
 
     @Test func openAccessibilitySettingsRequestsOnlyWhenMissing() {

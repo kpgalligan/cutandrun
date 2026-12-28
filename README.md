@@ -7,7 +7,7 @@
 <p align="center">A keyboard launcher and clipboard history for the Mac menu bar.</p>
 
 > [!NOTE]
-> **This is an experiment.** I'm still working through which features make sense. Expect things to change, and some to be removed. There are no releases yet, so you need to build it yourself.
+> **This is an experiment.** I'm still working through which features make sense. Expect things to change, and some to be removed.
 
 ## Where this is going
 
@@ -28,25 +28,37 @@ Clipboard history is the current focus. Next up is pasting several clips in sequ
 
 Clipboard history, snippet keyword expansion and the default window hotkeys are off until you turn them on in Settings.
 
-## Build and run
+## Install
 
-You need macOS 14 or later, Xcode with Swift 6, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
-
-```sh
-git clone https://github.com/kpgalligan/macutil.git
-cd macutil
-xcodegen generate
-xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Debug -derivedDataPath build build
-open "build/Build/Products/Debug/Cut and Run.app"
-```
+You need macOS 14 or later. Download `CutAndRun.dmg` from the [latest release](https://github.com/kpgalligan/cutandrun/releases/latest), open it and drag Cut and Run to Applications.
 
 Look for the scissors in the menu bar, or press **Option Space** to open the launcher. If another app already uses that shortcut, change it in Settings > Shortcuts.
+
+### Updates
+
+Cut and Run checks for a new version once a day. When there is one, the menu bar icon gets a dot and its menu shows "Update Available". Right after launch, or when the Mac has been idle, the update window may open by itself. Nothing is installed until you choose to.
+
+To check yourself, choose **Check for Updates…** in the menu bar menu. To stop the daily check, turn off "Check for updates automatically" in Settings > General. Copies you build yourself do not update.
 
 ### Accessibility permission
 
 Pasting into other apps, expanding snippets and controlling windows need Accessibility access, under System Settings > Privacy & Security.
 
-Builds are ad-hoc signed by default, and macOS drops the permission each time you rebuild. To keep it, sign with your own certificate by creating `Config/Signing.xcconfig.local`:
+## Build and run
+
+You need Xcode with Swift 6, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```sh
+git clone https://github.com/kpgalligan/cutandrun.git
+cd cutandrun
+xcodegen generate
+xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Debug -derivedDataPath build build
+open "build/Build/Products/Debug/Cut and Run.app"
+```
+
+### Signing
+
+Builds are ad-hoc signed by default, and macOS drops the Accessibility permission each time you rebuild. To keep it, sign with your own certificate by creating `Config/Signing.xcconfig.local`:
 
 ```
 CODE_SIGN_IDENTITY = Apple Development
@@ -66,9 +78,12 @@ swift test
 - [Window management](docs/window-management.md)
 - [Script commands](docs/script-commands.md)
 - [Raycast comparison](docs/raycast-comparison.md)
+- [Releasing](docs/releasing.md)
 
 The code still uses the app's old name, Macey, in module names such as `MaceyKit`. [CLAUDE.md](CLAUDE.md) covers the architecture.
 
 ## License
 
 I plan to release this as open source but haven't chosen a license yet.
+
+The app bundles [Sparkle](https://sparkle-project.org), which installs its updates, under Sparkle's MIT license. The full text is in [App/Acknowledgements.txt](App/Acknowledgements.txt).

@@ -18,6 +18,12 @@ swift test --filter MaceyKitTests.LauncherModelTests/escapeOrder   # one test
 xcodegen generate
 xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Debug -derivedDataPath build build
 open "build/Build/Products/Debug/Cut and Run.app"
+
+# Distribution, the configuration that ships: Release plus the updater. Build it, but don't launch an ad-hoc
+# one: it cannot load Sparkle. The last three arguments are the Anthropic lever (Releases and updates).
+xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Distribution -derivedDataPath build \
+  SWIFT_OPTIMIZATION_LEVEL=-O 'SWIFT_COMPILATION_MODE=$(CR_SWIFT_MODE_$(TARGET_NAME):default=wholemodule)' \
+  CR_SWIFT_MODE_Anthropic=singlefile build
 ```
 
 Change app target settings and Info.plist keys in `project.yml`, never in the generated project. Signing is in `Config/Signing.xcconfig`: ad-hoc unless the gitignored `Config/Signing.xcconfig.local` names a certificate. An ad-hoc rebuild loses its Accessibility grant. No linter or formatter is configured.
@@ -70,6 +76,17 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 ### Ask AI
 
 `SlaudeAIService` streams through the `Anthropic` product of the `Slaude` package, pinned by revision because it has no tags. It is the only source file that imports `Anthropic`; everything else uses the `AIStreaming` protocol and `AIRequest`/`AIError` types. The API key comes only from the Keychain (`KeychainAPIKeyStore`), never the environment. Selectable models are in `AIModelCatalog` (`MaceyCore/AskAI.swift`).
+
+### Releases and updates
+
+A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests, signs, notarizes and releases a DMG with its Sparkle appcast. `docs/releasing.md` has the steps, the fixed names and the memory measurements.
+
+- Sparkle is imported only by `App/SparkleUpdater.swift`, behind `AppUpdating`, and only Distribution compiles it (`SPARKLE_UPDATER`). It is a package of the app target in `project.yml`, never of `Package.swift`. Nothing under `Sources/` or `Tests/` names it.
+- Debug and Release have no updater: the version is "0", the feed and key are empty, and `scripts/updater_check.py dist` checks that they do not load Sparkle.
+- `Package.resolved` is not tracked. The project shares it with `Package.swift`, so every `xcodebuild` adds Sparkle's pin and every `swift build` removes it. Both dependencies are pinned by `revision:`, so the file fixes nothing.
+- The Anthropic lever (`-jobs 3`, `SWIFT_OPTIMIZATION_LEVEL`, `SWIFT_COMPILATION_MODE` and `CR_SWIFT_MODE_Anthropic`) stays on the workflow's archive command. Compiled as a whole module, Slaude's `Anthropic` peaks at 20.2 GB for a universal build, and the runner has 7 GB. With the lever it is 2.9 GB.
+- Fixed in every shipped copy, so never change them: the repository name, the feed URL, the asset names `CutAndRun.dmg` and `appcast.xml`, the workflow file name `publish.yml` (its run number is the build number), the bundle ID and the Sparkle public key.
+- Never read or print a signing secret, including the Sparkle private key in the login Keychain. The team ID never goes in the repo; the workflow takes it from `secrets.APPLE_TEAM_ID`.
 
 ### Persistence
 

@@ -147,6 +147,20 @@ struct SettingsView: View {
                     caption(notice)
                 }
             }
+            Section("Updates") {
+                LabeledContent("Version") {
+                    Text(model.appVersion)
+                }
+                if model.hasUpdater {
+                    Toggle("Check for updates automatically", isOn: Binding(
+                        get: { model.automaticUpdateChecks },
+                        set: { model.setAutomaticUpdateChecks($0) }
+                    ))
+                    Button("Check for Updates…") { model.checkForUpdates() }
+                } else {
+                    caption("This build does not update itself.")
+                }
+            }
         }
         .formStyle(.grouped)
         .task(id: model.clipboardRevision) {

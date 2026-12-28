@@ -32,8 +32,8 @@ public enum PendingClipboardChange: Equatable, Sendable {
     case imageLimit(ClipboardImageLimit, removes: Int)
 }
 
-/// State behind the Settings window. Reads the Keychain, the Accessibility state and macOS's shortcuts
-/// only from `reload()` and user actions.
+/// State behind the Settings window. Reads the Keychain, the Accessibility state, macOS's shortcuts and
+/// the updater only from `reload()` and user actions.
 @MainActor
 @Observable
 public final class SettingsModel {
@@ -48,6 +48,9 @@ public final class SettingsModel {
     let scripts: ScriptStore?
     let windowSettings: WindowSettings?
     let pasteSettings: PasteSettings?
+    @ObservationIgnored private let updater: (any AppUpdating)?
+    /// "0.1.7 (7)", or "Local build".
+    public let appVersion: String
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
@@ -90,12 +93,16 @@ public final class SettingsModel {
         usage: UsageStore? = nil,
         windowSettings: WindowSettings? = nil,
         pasteSettings: PasteSettings? = nil,
+        updater: (any AppUpdating)? = nil,
+        appVersion: String = AppVersion.display(info: Bundle.main.infoDictionary ?? [:]),
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.loginItem = loginItem
         self.usage = usage
         self.windowSettings = windowSettings
         self.pasteSettings = pasteSettings
+        self.updater = updater
+        self.appVersion = appVersion
         self.preferences = preferences
         self.scripts = scripts
         self.hotKeys = hotKeys
@@ -142,6 +149,23 @@ public final class SettingsModel {
     public func openLoginSettings() {
         guard !changingLogin else { return }
         loginItem?.openSettings()
+    }
+
+    // MARK: Updates
+
+    public var hasUpdater: Bool { updater != nil }
+
+    /// Whether the updater checks on its own, as of the last `reload()`.
+    public private(set) var automaticUpdateChecks = false
+
+    public func setAutomaticUpdateChecks(_ enabled: Bool) {
+        guard let updater else { return }
+        updater.automaticallyChecksForUpdates = enabled
+        automaticUpdateChecks = enabled
+    }
+
+    public func checkForUpdates() {
+        updater?.checkForUpdates()
     }
 
     // MARK: Configuration transfer
@@ -522,6 +546,7 @@ public final class SettingsModel {
         accessibilityGranted = permission.isGranted
         systemBindings = systemShortcuts.enabledShortcuts()
         storedModelID = Self.modelID(in: defaults)
+        automaticUpdateChecks = updater?.automaticallyChecksForUpdates ?? false
         keyNotice = nil
     }
 

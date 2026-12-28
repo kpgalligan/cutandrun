@@ -14,8 +14,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var imageTextReader: ImageTextReader?
     private var snippetExpander: SnippetExpander?
     private var scriptRuns: ScriptRunCenter?
+    private let updater: (any AppUpdating)?
 
-    public override init() {
+    /// `updater` is nil in builds that do not update themselves.
+    public init(updater: (any AppUpdating)? = nil) {
+        self.updater = updater
         super.init()
     }
 
@@ -112,6 +115,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             usage: usage,
             windowSettings: windowSettings,
             pasteSettings: pasteSettings,
+            updater: updater,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -232,6 +236,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         installMainMenu()
         installStatusItem()
+        updater?.onPendingChange = { [weak self] in self?.updateStatusIcon() }
 
         hotKeys.onFire = { [weak self, weak panelController] action in
             if let url = action.appURL {
@@ -270,6 +275,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Task { await root.refreshApps() }
+        updater?.start()
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -332,10 +338,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await scriptRuns?.stopAll() }
     }
 
+    @objc private func checkForUpdates(_ sender: Any?) {
+        updater?.checkForUpdates()
+    }
+
     private func settingsMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Settings\u{2026}", action: #selector(showSettings(_:)), keyEquivalent: ",")
         item.target = self
         return item
+    }
+
+    /// `validateMenuItem` keeps its title current.
+    private func updateMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: Self.updateMenuTitle(pendingVersion: nil),
+            action: #selector(checkForUpdates(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        return item
+    }
+
+    nonisolated static func updateMenuTitle(pendingVersion: String?) -> String {
+        guard let pendingVersion else { return "Check for Updates\u{2026}" }
+        return "Update Available (\(pendingVersion))\u{2026}"
     }
 
     private func installMainMenu() {
@@ -344,6 +370,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Cut and Run")
         appMenu.addItem(settingsMenuItem())
+        appMenu.addItem(updateMenuItem())
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Quit Cut and Run",
@@ -385,16 +412,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let image = NSImage(named: "MenuBarIcon")
-        image?.isTemplate = true
-        image?.accessibilityDescription = "Cut and Run"
-        item.button?.image = image
-
         let menu = NSMenu()
         let show = NSMenuItem(title: "Show Cut and Run", action: #selector(showLauncher(_:)), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         menu.addItem(settingsMenuItem())
+        menu.addItem(updateMenuItem())
         let stop = NSMenuItem(title: "Stop Running Scripts", action: #selector(stopScripts(_:)), keyEquivalent: "")
         stop.target = self
         menu.addItem(stop)
@@ -406,11 +429,52 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         item.menu = menu
         statusItem = item
+        updateStatusIcon()
+    }
+
+    /// The menu bar icon, with a dot while an update is waiting.
+    private func updateStatusIcon() {
+        let image = NSImage(named: "MenuBarIcon")
+        image?.isTemplate = true
+        image?.accessibilityDescription = "Cut and Run"
+        statusItem?.button?.image = updater?.pendingVersion == nil ? image : image.map(Self.badged)
+    }
+
+    /// A template copy of `icon` with a small filled dot in its top right corner.
+    private static func badged(_ icon: NSImage) -> NSImage {
+        let image = NSImage(size: icon.size, flipped: false) { bounds in
+            let diameter = bounds.width * 0.28
+            let dot = NSRect(
+                x: bounds.maxX - diameter, y: bounds.maxY - diameter, width: diameter, height: diameter
+            )
+            // The icon is cut away around the dot, which would otherwise merge with it.
+            NSGraphicsContext.saveGraphicsState()
+            let clip = NSBezierPath(rect: bounds)
+            clip.append(NSBezierPath(ovalIn: dot.insetBy(dx: -1, dy: -1)))
+            clip.windingRule = .evenOdd
+            clip.addClip()
+            icon.draw(in: bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Cut and Run, update available"
+        return image
     }
 }
 
 extension AppDelegate: NSMenuItemValidation {
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action == #selector(stopScripts(_:)) ? scriptRuns?.isRunning == true : true
+        switch menuItem.action {
+        case #selector(stopScripts(_:)):
+            return scriptRuns?.isRunning == true
+        case #selector(checkForUpdates(_:)):
+            menuItem.title = Self.updateMenuTitle(pendingVersion: updater?.pendingVersion)
+            return updater?.canCheckForUpdates == true || updater?.pendingVersion != nil
+        default:
+            return true
+        }
     }
 }
