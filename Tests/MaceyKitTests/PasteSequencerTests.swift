@@ -17,6 +17,9 @@ private final class SequenceRig {
     let watcher: PasteboardWatcher
     var time = Date(timeIntervalSince1970: 1_800_000_000)
     var pasteKeyIsBound = false
+    var keysAreReleased = true
+    var onWaitForKeys: (() -> Void)?
+    private(set) var keyWaits: [Duration] = []
     var choosesAction = false
     var missingPaths: Set<String> = []
     var onSleep: ((Duration) -> Void)?
@@ -32,6 +35,11 @@ private final class SequenceRig {
         permission: permission,
         paster: paster,
         settings: settings,
+        keysReleased: { [unowned self] limit in
+            keyWaits.append(limit)
+            onWaitForKeys?()
+            return keysAreReleased
+        },
         capture: { [unowned self] in watcher.poll() },
         pasteKeyIsBound: { [unowned self] in pasteKeyIsBound },
         report: { [unowned self] failure in
@@ -115,6 +123,67 @@ struct PasteSequencerTests {
         #expect(rig.written == ["pending"])
         await rig.press()
         #expect(rig.written == ["pending", "a"])
+    }
+
+    // MARK: Held keys
+
+    @Test func waitsForTheHotkeyToBeLetGoBeforeItWritesOrPastes() async {
+        let rig = SequenceRig(texts: ["a", "b"])
+        var before: [Int] = []
+        rig.onWaitForKeys = { [unowned rig] in before.append(rig.clipboard.writes.count + rig.paster.pasted.count) }
+        rig.sequencer.press()
+        rig.sequencer.press()
+        await rig.sequencer.idle()
+        #expect(rig.keyWaits == [PasteSequencer.holdLimit, PasteSequencer.holdLimit])
+        #expect(before == [0, 2])
+        #expect(rig.written == ["b", "a"])
+    }
+
+    @Test func usesTheAppAndHistoryOfTheMomentTheKeysAreUp() async {
+        let rig = SequenceRig(texts: ["a"])
+        rig.onWaitForKeys = { [unowned rig] in
+            rig.frontApps.current = FrontApp(name: "Notes", bundleID: "com.apple.Notes", pid: 7)
+            rig.record("late")
+        }
+        await rig.press()
+        #expect(rig.written == ["late"])
+        #expect(rig.paster.pasted.map(\.pid) == [7])
+    }
+
+    @Test func keysHeldTooLongAreReportedAndTheClipIsStillNext() async {
+        let rig = SequenceRig(texts: ["a", "b"])
+        await rig.press()
+        rig.keysAreReleased = false
+        await rig.press()
+        #expect(rig.reports == [.keysHeld])
+        #expect(rig.written == ["b"])
+        #expect(rig.paster.pasted.count == 1)
+        rig.keysAreReleased = true
+        await rig.press()
+        #expect(rig.written == ["b", "a"])
+    }
+
+    @Test(arguments: [CGEventFlags.maskControl, .maskAlternate, .maskShift, [.maskShift, .maskCommand]])
+    func heldModifiersAreWaitedFor(_ held: CGEventFlags) async {
+        var sleeps = 0
+        let keys = HeldModifiers(flags: { sleeps < 5 ? held : [] }, sleep: { _ in sleeps += 1 })
+        #expect(await keys.released(within: .seconds(1)))
+        #expect(sleeps == 5)
+    }
+
+    @Test(arguments: [CGEventFlags(), .maskCommand, .maskAlphaShift, .maskSecondaryFn, .maskNonCoalesced])
+    func otherKeysAreNotWaitedFor(_ held: CGEventFlags) async {
+        var sleeps = 0
+        let keys = HeldModifiers(flags: { held }, sleep: { _ in sleeps += 1 })
+        #expect(await keys.released(within: .seconds(1)))
+        #expect(sleeps == 0)
+    }
+
+    @Test func aModifierThatStaysDownEndsTheWait() async {
+        var sleeps = 0
+        let keys = HeldModifiers(flags: { .maskShift }, sleep: { _ in sleeps += 1 })
+        #expect(await !keys.released(within: .seconds(1)))
+        #expect(sleeps == 100)
     }
 
     // MARK: Restart and stability
@@ -250,6 +319,10 @@ struct PasteSequencerTests {
     private func failing(_ failure: PasteSequenceFailure) async -> (SequenceRig, @MainActor () -> Void) {
         let rig: SequenceRig
         switch failure {
+        case .keysHeld:
+            rig = SequenceRig(texts: ["a"])
+            rig.keysAreReleased = false
+            return (rig, { rig.keysAreReleased = true })
         case .historyOff:
             rig = SequenceRig(texts: ["a"], enabled: false)
             return (rig, { rig.store.isEnabled = true })
@@ -323,10 +396,10 @@ struct PasteSequencerTests {
 
     @Test func failureTexts() {
         #expect(PasteSequenceFailure.allCases.map(\.actionTitle) == [
-            "Open Settings", "Open Settings", nil, "Open Accessibility Settings", nil, nil, nil, nil,
+            nil, "Open Settings", "Open Settings", nil, "Open Accessibility Settings", nil, nil, nil, nil,
         ])
         #expect(PasteSequenceFailure.permission.message == PasteSettings.accessExplanation)
-        #expect(Set(PasteSequenceFailure.allCases.map(\.message)).count == 8)
+        #expect(Set(PasteSequenceFailure.allCases.map(\.message)).count == 9)
     }
 
     @Test func pressesPastTheEndAreDropped() async {

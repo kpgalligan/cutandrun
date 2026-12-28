@@ -118,8 +118,8 @@ public final class SystemAccessibilityPermission: AccessibilityPermission {
 @MainActor
 public protocol Pasting: AnyObject {
     func paste(into app: FrontApp)
-    /// Sends Cmd V to `app` and returns once the keys are posted. Activates `app` and waits 120 ms
-    /// first, only when it is not frontmost.
+    /// Sends Cmd V to `app` and returns once the keys are posted. Call it with no modifier held
+    /// (`HeldModifiers`). Activates `app` and waits 120 ms first, only when it is not frontmost.
     func pasteNow(into app: FrontApp) async
 }
 
@@ -139,11 +139,15 @@ public final class SystemPaster: Pasting, SnippetTyping {
     private static let deleteKeyCode: CGKeyCode = 51
     private static let leftArrowKeyCode: CGKeyCode = 123
     private static let maxLeftMoves = 1_000
+    private static let holdLimit: Duration = .seconds(1)
 
     public init() {}
 
     public func paste(into app: FrontApp) {
         Task { @MainActor in
+            // Shift Return pastes plain text, so Shift can still be down. Many apps paste with Shift held
+            // too, so a modifier that stays down does not stop the paste.
+            _ = await HeldModifiers().released(within: Self.holdLimit)
             Self.activate(app)
             try? await Task.sleep(for: .milliseconds(120))
             Self.press(Self.vKeyCode, flags: .maskCommand)

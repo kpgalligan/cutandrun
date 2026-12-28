@@ -280,8 +280,9 @@ struct SettingsView: View {
             }
             caption(
                 "Paste Sequentially pastes your newest copy, then the one before it each time you press its hotkey. "
-                    + "It always pastes, whatever Return does. A new copy, this long without a press, or Restart Paste "
-                    + "Sequence starts it again from the newest. With the line break on, text is pasted as plain text. "
+                    + "It pastes when you let go of the hotkey, whatever Return does. A new copy, this long without "
+                    + "a press, or Restart Paste Sequence starts it again from the newest. With the line break on, "
+                    + "text is pasted as plain text. "
                     + "Set the hotkey in Settings > Shortcuts."
             )
             LabeledContent("Accessibility") {

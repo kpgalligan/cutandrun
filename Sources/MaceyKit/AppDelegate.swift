@@ -102,6 +102,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             permission: permission,
             paster: paster,
             settings: pasteSettings,
+            keysReleased: { await HeldModifiers().released(within: $0) },
             capture: { [weak watcher] in watcher?.poll() },
             pasteKeyIsBound: { [weak hotKeys] in hotKeys?.action(holding: PasteSequencer.pasteKey) != nil },
             report: Self.reportPasteSequenceFailure,

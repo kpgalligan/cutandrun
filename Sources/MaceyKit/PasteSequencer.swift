@@ -3,10 +3,12 @@ import MaceyCore
 
 /// Why a press of Paste Sequentially pasted nothing.
 public enum PasteSequenceFailure: Equatable, Sendable, CaseIterable {
-    case historyOff, pasteKeyTaken, noApp, permission, empty, endReached, imageMissing, filesMissing
+    case keysHeld, historyOff, pasteKeyTaken, noApp, permission, empty, endReached, imageMissing, filesMissing
 
     @MainActor public var message: String {
         switch self {
+        case .keysHeld:
+            return "Control, Option or Shift was held down for too long. Cut and Run pastes when you let go of the hotkey."
         case .historyOff:
             return "Clipboard history is off, so there is nothing to paste. "
                 + "Turn on Clipboard History in Settings > General."
@@ -35,7 +37,7 @@ public enum PasteSequenceFailure: Equatable, Sendable, CaseIterable {
         switch self {
         case .historyOff, .pasteKeyTaken: return "Open Settings"
         case .permission: return "Open Accessibility Settings"
-        case .noApp, .empty, .endReached, .imageMissing, .filesMissing: return nil
+        case .keysHeld, .noApp, .empty, .endReached, .imageMissing, .filesMissing: return nil
         }
     }
 }
@@ -49,6 +51,8 @@ public final class PasteSequencer {
     public static let panelGap: Duration = .milliseconds(120)
     /// Slept after a failure was reported, before the waiting presses are dropped.
     public static let afterAlert: Duration = .milliseconds(100)
+    /// How long a press waits for the hotkey's modifiers to be let go.
+    public static let holdLimit: Duration = .seconds(10)
 
     private struct Sequence {
         var walk: PasteWalk
@@ -64,6 +68,7 @@ public final class PasteSequencer {
     private let permission: any AccessibilityPermission
     private let paster: any Pasting
     private let settings: PasteSettings
+    private let keysReleased: @MainActor (Duration) async -> Bool
     private let capture: @MainActor () -> Void
     private let pasteKeyIsBound: @MainActor () -> Bool
     private let report: @MainActor (PasteSequenceFailure) -> Bool
@@ -77,6 +82,7 @@ public final class PasteSequencer {
     private var waiting: [Bool] = []
     private var drain: Task<Void, Never>?
 
+    /// `keysReleased` waits at most that long for `HeldModifiers`; false when one is still down.
     /// `report` returns true when the user chose the failure's `actionTitle`.
     public init(
         store: ClipboardStore,
@@ -85,6 +91,7 @@ public final class PasteSequencer {
         permission: any AccessibilityPermission,
         paster: any Pasting,
         settings: PasteSettings,
+        keysReleased: @escaping @MainActor (Duration) async -> Bool,
         capture: @escaping @MainActor () -> Void,
         pasteKeyIsBound: @escaping @MainActor () -> Bool,
         report: @escaping @MainActor (PasteSequenceFailure) -> Bool,
@@ -99,6 +106,7 @@ public final class PasteSequencer {
         self.permission = permission
         self.paster = paster
         self.settings = settings
+        self.keysReleased = keysReleased
         self.capture = capture
         self.pasteKeyIsBound = pasteKeyIsBound
         self.report = report
@@ -148,12 +156,14 @@ public final class PasteSequencer {
         switch failure {
         case .historyOff, .pasteKeyTaken: openSettings()
         case .permission: permission.requestAndOpenSettings()
-        case .noApp, .empty, .endReached, .imageMissing, .filesMissing: break
+        case .keysHeld, .noApp, .empty, .endReached, .imageMissing, .filesMissing: break
         }
     }
 
     /// Handles one press; nil when it pasted.
     private func paste(panelWasOpen: Bool) async -> PasteSequenceFailure? {
+        // First, so that everything below goes by what is true when the keys are up.
+        guard await keysReleased(Self.holdLimit) else { return .keysHeld }
         guard store.isEnabled else {
             sequence = nil
             return .historyOff

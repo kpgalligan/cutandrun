@@ -76,6 +76,7 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Paste Sequentially (`PasteSequencer`) fixes its walk through the history at the first press. Only a recorded copy (`ClipboardStore.copiesRecorded`), the timeout or Restart Paste Sequence starts it again.
 - A sequential paste never calls `moveToTop` and ignores `copyInstead`. It calls the watcher's `poll()` before reading history, and waits `settle` after every paste so the next pasteboard write cannot overtake a Cmd V.
 - Every `PasteSequencer` failure goes through `report`. Presses made while its alert is up arrive only after it closes, so they are dropped after the `afterAlert` wait, not before.
+- macOS can add the modifiers held on the keyboard to posted key events, whatever `event.flags` says. Before pasting a clip, wait for `HeldModifiers`. `SystemPaster.insert` does not wait: a typed keyword must be replaced before the user types on.
 - `SystemPaster` sends Cmd V, so it must not be a registered hotkey. `PasteSequencer` checks this and reports it.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
