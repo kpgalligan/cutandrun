@@ -123,20 +123,16 @@ struct ClipboardView: View {
     private var listColumn: some View {
         let sections = screen.sections
         if sections.isEmpty {
-            Text(
-                screen.store.history.items.isEmpty
-                    ? "Nothing copied yet. Copy something and it shows up here."
-                    : "No clips match. Try a different word or type."
-            )
-            .font(.system(size: 13))
-            .lineSpacing(4)
-            .foregroundStyle(Theme.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 16)
-            .padding(.horizontal, 10)
-            .padding(.vertical, Theme.clipListPaddingVertical)
-            .padding(.horizontal, Theme.clipListPaddingHorizontal)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Text(screen.emptyMessage)
+                .font(.system(size: 13))
+                .lineSpacing(4)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 16)
+                .padding(.horizontal, 10)
+                .padding(.vertical, Theme.clipListPaddingVertical)
+                .padding(.horizontal, Theme.clipListPaddingHorizontal)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             let selectedID = screen.selectedItem?.id
             ScrollViewReader { proxy in
@@ -310,7 +306,7 @@ private struct ClipRow: View {
                     .fill(Color(hex: hex))
                     .frame(width: Theme.iconTileSize, height: Theme.iconTileSize)
             } else {
-                IconTile(icon: .symbol(name: item.kind.symbol, tintHex: item.kind.tintHex))
+                IconTile(icon: .symbol(name: item.typeSymbol, tintHex: item.kind.tintHex))
             }
             Text(title)
                 .font(.system(size: Theme.rowTitleFontSize, weight: .medium))

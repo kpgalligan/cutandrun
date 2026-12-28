@@ -1473,7 +1473,7 @@ struct ClipboardScreenModelTests {
         store.isEnabled = true
         let screen = try open()
         var seen: [ClipFilter] = []
-        for _ in 0..<6 {
+        for _ in 0..<7 {
             let previous = screen.filter
             model.actionsVisible = true
             model.handleTab()
@@ -1483,7 +1483,73 @@ struct ClipboardScreenModelTests {
             #expect(!model.actionsVisible)
             seen.append(screen.filter)
         }
-        #expect(seen == [.text, .links, .images, .colors, .files, .all])
+        #expect(seen == [.text, .emails, .links, .images, .colors, .files, .all])
+    }
+
+    @Test func emailsFilterListsAddresses() throws {
+        record(["kevin@example.com", "Write to kevin@example.com", "hello"])
+        let screen = try open()
+        #expect(screen.selectedResult?.subtitle == "Text")
+
+        screen.perform(command: "filter:emails")
+
+        #expect(screen.filter == .emails)
+        #expect(screen.sections.flatMap(\.items).map(\.text) == ["kevin@example.com"])
+        let result = try #require(screen.selectedResult)
+        #expect(result.subtitle == "Email")
+        #expect(result.icon == .symbol(name: "envelope", tintHex: ClipKind.text.tintHex))
+    }
+
+    @Test func emptyMessages() throws {
+        store.isEnabled = true
+        let screen = try open()
+        let nothing = "Nothing copied yet. Copy something and it shows up here."
+        for filter in ClipFilter.allCases {
+            screen.setFilter(filter)
+            #expect(screen.emptyMessage == nothing)
+        }
+
+        record(["hello"])
+        screen.setFilter(.all)
+        model.query = "zzqx"
+        #expect(screen.emptyMessage == "No clips match. Try a different word or type.")
+        for (filter, noun) in [(ClipFilter.emails, "email addresses"), (.links, "links")] {
+            screen.setFilter(filter)
+            model.query = " "
+            #expect(screen.sections.isEmpty)
+            #expect(screen.emptyMessage == "No \(noun) in clipboard history. Press Return to show all types.")
+            model.query = "hello"
+            #expect(screen.sections.isEmpty)
+            #expect(screen.emptyMessage == "No \(noun) match. Press Return to search all types, or try a different word.")
+        }
+    }
+
+    @Test func returnOnNoEmailsShowsAllTypes() throws {
+        record(["hello"])
+        let screen = try open()
+        screen.setFilter(.emails)
+        model.query = "hel"
+        #expect(screen.selectedItem == nil)
+
+        model.performPrimary()
+
+        #expect(screen.filter == .all && screen.query == "hel")
+        #expect(screen.selectedItem?.text == "hello")
+        #expect(dismissals == 0)
+    }
+
+    @Test func emailsListFollowsAnEdit() throws {
+        record(["kevin@example.com"])
+        let screen = try open()
+        screen.setFilter(.emails)
+        let id = try #require(screen.selectedItem?.id)
+
+        let removed = store.update(id: id, name: nil, text: "kevin at example.com")
+        #expect(removed == nil && screen.sections.isEmpty)
+
+        let added = store.update(id: id, name: nil, text: "k@example.com")
+        #expect(added == nil && screen.selectedItem?.id == id)
+        #expect(screen.sections.flatMap(\.items).map(\.text) == ["k@example.com"])
     }
 
     @Test func queryNarrowsAndReselectsFirst() throws {

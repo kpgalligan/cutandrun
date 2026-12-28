@@ -215,6 +215,7 @@ struct ClipboardHistoryTests {
                 || item.sourceApp.map { containsAsFoundation($0, needle) } == true
                 || item.name.map { containsAsFoundation($0, needle) } == true
                 || containsAsFoundation(item.kind.label, needle)
+                || containsAsFoundation(item.typeLabel, needle)
         }.map(\.id))
     }
 
@@ -356,6 +357,151 @@ struct ClipboardHistoryTests {
         #expect(byLabel.flatMap(\.items).map(\.kind) == [.code])
 
         #expect(history.sections(query: "zzqx", filter: .all, now: now, calendar: calendar).isEmpty)
+    }
+
+    // MARK: Email addresses
+
+    @Test(arguments: [
+        "kevin@example.com", "A@B.COM", "  \n kevin@example.com \r\n",
+        "kevin+news@example.com", "a_b%c-d.e@x.io", "o'brien@example.com",
+        "k@mail.corp.example.co.uk", "k@xn--mnchen-3ya.de", "k@example.xn--p1ai", "k@example.XN--P1AI",
+        "k@m\u{FC}nchen.de", "jos\u{E9}@example.com", "\u{7528}\u{6237}@\u{4F8B}\u{5B50}.\u{5E7F}\u{544A}",
+        "mailto:kevin@example.com", "MailTo:k@example.com",
+        "Kevin Galligan <kevin@example.com>", "\"Galligan, Kevin\" <k@example.com>", "<k@example.com>",
+        "deploy@build.example.com", "git@github.com", "kevin@Kevins-MacBook-Pro.local", "kevin@mastodon.social",
+        "user@jabber.org",
+        // At the length limits.
+        String(repeating: "a", count: 64) + "@example.com", "k@" + String(repeating: "a", count: 63) + ".com",
+        "k@example.com" + String(repeating: " ", count: 1_011),
+    ])
+    func emailAddresses(text: String) {
+        #expect(ClipClassifier.isEmailAddress(text))
+    }
+
+    /// `length` bytes with a valid local part and valid labels.
+    private static func address(length: Int) -> String {
+        let label = String(repeating: "b", count: 61) + "."
+        let start = "k@" + label + label + label
+        return start + String(repeating: "c", count: length - start.utf8.count - 4) + ".com"
+    }
+
+    @Test(arguments: [
+        "user@host", "user@localhost", "react@latest", "a@b.c",
+        "eslint@9.0.0-rc", "pkg@1.0.0-0", "foo@v1.2.3-beta", "lodash@4.17.21", "python@3.12", "root@192.168.1.10",
+        "logo@2x.png", "icon@3x.jpg", "AppIcon-60@2x.png", "Logo@2x.PNG", "me@beach.jpeg",
+        "getty@tty1.service", "backup@daily.timer",
+        "user@[10.0.0.1]", "HEAD@{1}",
+        "git@github.com:owner/repo.git", "me@host.example.com:22", "me@example.com/path", "nginx@sha256:9f2c",
+        "ssh deploy@build.example.com", "Write to k@example.com",
+        "@kevin", "@app.route", "@kevin@mastodon.social", "#general",
+        "ftp://user@example.com", "//user@example.com", "actions/checkout@v4.1.0", "key=user@example.com",
+        "k@example.com.", "k@example.com,", "k@example.com;", "(k@example.com)", "\"k@example.com\"",
+        "\u{201C}k@example.com\u{201D}", "k@example.com>",
+        "a@b.com, c@d.com", "a@b.com c@d.com", "a@b.com\nc@d.com", "A <a@b.com>, B <c@d.com>", "a@b.com <a@b.com>",
+        "mailto:k@example.com?subject=Hi", "mailto: k@example.com", "mailto:<k@example.com>",
+        "Name <mailto:k@example.com>", "Name\n<k@example.com>",
+        ".a@b.com", "a.@b.com", "a..b@c.com", "a@-b.com", "a@b-.com", "a@b..com", "o\u{2019}brien@example.com",
+        String(repeating: "a", count: 65) + "@example.com", "k@" + String(repeating: "a", count: 64) + ".com",
+        "k@example.com" + String(repeating: " ", count: 1_100), "k@example.com" + String(repeating: " ", count: 1_012),
+        "", " \n", "@", "mailto:", "<>",
+    ])
+    func notEmailAddresses(text: String) {
+        #expect(!ClipClassifier.isEmailAddress(text))
+    }
+
+    @Test func emailAddressLengthLimits() {
+        #expect(Self.address(length: 254).utf8.count == 254)
+        #expect(ClipClassifier.isEmailAddress(Self.address(length: 254)))
+        #expect(!ClipClassifier.isEmailAddress(Self.address(length: 255)))
+        #expect(!ClipClassifier.isEmailAddress("k@example.com" + String(repeating: " x", count: 2_500_000)))
+    }
+
+    @Test(arguments: ClipClassifier.nonAddressLastLabels.sorted())
+    func fileAndUnitNamesAreNotEmailAddresses(ending: String) {
+        #expect(!ClipClassifier.isEmailAddress("a@2x." + ending))
+        #expect(!ClipClassifier.isEmailAddress("a@b." + ending.uppercased()))
+    }
+
+    /// The pasteboard's strings are bridged and may not store UTF-8.
+    @Test func bridgedTextGivesTheSameAnswers() throws {
+        let address = "jos\u{E9}@example.com"
+        for (text, isEmail) in [(address, true), (address + String(repeating: "\u{E9}", count: 2_000), false)] {
+            let data = try #require(text.data(using: .utf16LittleEndian))
+            let bridged = try #require(NSString(data: data, encoding: String.Encoding.utf16LittleEndian.rawValue)) as String
+            #expect(bridged == text)
+            #expect(ClipClassifier.isEmailAddress(text) == isEmail)
+            #expect(ClipClassifier.isEmailAddress(bridged) == isEmail)
+        }
+    }
+
+    @Test func onlyTextAndCodeAreEmailClips() {
+        for kind in ClipKind.allCases {
+            let item = text("k@example.com", at: now, kind: kind)
+            let isEmail = kind == .text || kind == .code
+            #expect(item.isEmailAddress == isEmail)
+            #expect(item.typeLabel == (isEmail ? "Email" : kind.label))
+            #expect(item.typeSymbol == (isEmail ? "envelope" : kind.symbol))
+        }
+        #expect(!image("a.png", text: "k@example.com").isEmailAddress)
+        #expect(!text("https://user@example.com/", at: now, kind: .link).isEmailAddress)
+        let details = text("k@example.com", at: now).details(now: now, calendar: calendar)
+        #expect(details.contains(ClipDetail(label: "Type", value: "Email")))
+    }
+
+    private func filtered(_ history: ClipboardHistory, _ filter: ClipFilter, _ query: String = "") -> [String] {
+        history.sections(query: query, filter: filter, now: now, calendar: calendar).flatMap(\.items).map(\.text)
+    }
+
+    @Test func emailsFilterNarrowsText() {
+        let history = history([
+            text("pin@example.com", at: now, pinned: true), text("a@example.com", at: now),
+            text("Write to b@example.com", at: now), text("c@example.com", at: now, kind: .code),
+            text("https://user@example.com/", at: now, kind: .link), image("a.png", text: "d@example.com"),
+        ])
+        let emails = ["pin@example.com", "c@example.com", "a@example.com"]
+        #expect(ClipFilter.emails.label == "Emails")
+        #expect(filtered(history, .emails) == emails)
+        #expect(filtered(history, .text) == ["pin@example.com", "c@example.com", "Write to b@example.com", "a@example.com"])
+        #expect(filtered(history, .all).count == 6)
+        #expect(filtered(history, .emails, "a@ex") == ["a@example.com"])
+        #expect(filtered(history, .images) == [""] && filtered(history, .links) == ["https://user@example.com/"])
+    }
+
+    @Test func emailClipsAreFoundByBothTypes() {
+        let history = history([
+            text("a@example.com", at: now), text("plain", at: now), text("c@example.com", at: now, kind: .code),
+            text("https://a.example", at: now, kind: .link), image("a.png", at: now),
+        ])
+        #expect(filtered(history, .all, "email") == ["c@example.com", "a@example.com"])
+        #expect(filtered(history, .all, "text") == ["plain", "a@example.com"])
+        #expect(filtered(history, .all, "code") == ["c@example.com"])
+        for query in ["email", "EMAIL", "mai", "text", "code", "e", "emails", "link"] {
+            #expect(listed(history, query) == reference(history, query))
+        }
+    }
+
+    @Test func editsChangeTheEmailsList() {
+        var history = history([text("plain", at: now), text("a@example.com", at: now)])
+        let first = history.update(id: history.items[0].id, name: nil, text: "a at example.com")
+        #expect(first == nil && filtered(history, .emails).isEmpty)
+        let second = history.update(id: history.items[1].id, name: nil, text: "b@example.com")
+        #expect(second == nil && filtered(history, .emails) == ["b@example.com"])
+    }
+
+    @Test func emailClipsAreStoredAsText() throws {
+        let old = #"{"items":[{"id":"00000000-0000-0000-0000-000000000001","kind":"text","text":"a@example.com","copiedAt":821692800,"pinned":false}]}"#
+        let history = try JSONDecoder().decode(ClipboardHistory.self, from: Data(old.utf8))
+        #expect(history.items.map(\.recordedAt) == [nil])
+        #expect(filtered(history, .emails) == ["a@example.com"])
+
+        func object(_ text: String) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(self.text(text, at: now))
+            return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let email = try object("a@example.com")
+        #expect(try Set(email.keys) == Set(object("plain").keys))
+        #expect(email["kind"] as? String == "text")
+        #expect(ClipKind.allCases.map(\.rawValue) == ["text", "code", "link", "image", "color", "file"])
     }
 
     // MARK: Display strings

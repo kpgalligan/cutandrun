@@ -73,6 +73,7 @@ public enum ClipKind: String, Codable, Hashable, CaseIterable, Sendable {
 public enum ClipFilter: String, Hashable, CaseIterable, Sendable {
     case all
     case text
+    case emails
     case links
     case images
     case colors
@@ -82,6 +83,7 @@ public enum ClipFilter: String, Hashable, CaseIterable, Sendable {
         switch self {
         case .all: return "All"
         case .text: return "Text"
+        case .emails: return "Emails"
         case .links: return "Links"
         case .images: return "Images"
         case .colors: return "Colors"
@@ -89,14 +91,16 @@ public enum ClipFilter: String, Hashable, CaseIterable, Sendable {
         }
     }
 
-    public func matches(_ kind: ClipKind) -> Bool {
+    /// Email clips match both `.text` and `.emails`.
+    public func matches(_ item: ClipItem) -> Bool {
         switch self {
         case .all: return true
-        case .text: return kind == .text || kind == .code
-        case .links: return kind == .link
-        case .images: return kind == .image
-        case .colors: return kind == .color
-        case .files: return kind == .file
+        case .text: return item.kind == .text || item.kind == .code
+        case .emails: return item.isEmailAddress
+        case .links: return item.kind == .link
+        case .images: return item.kind == .image
+        case .colors: return item.kind == .color
+        case .files: return item.kind == .file
         }
     }
 }
@@ -216,6 +220,20 @@ extension ClipItem {
     /// Whether the text can be edited. Images and copied files can only be named.
     public var isEditable: Bool {
         kind != .image && kind != .file
+    }
+
+    /// Whether the clip's whole text is one email address. Worked out from the text on each use.
+    public var isEmailAddress: Bool {
+        (kind == .text || kind == .code) && ClipClassifier.isEmailAddress(text)
+    }
+
+    /// The type shown for the clip.
+    public var typeLabel: String {
+        isEmailAddress ? ClipClassifier.emailLabel : kind.label
+    }
+
+    public var typeSymbol: String {
+        isEmailAddress ? ClipClassifier.emailSymbol : kind.symbol
     }
 
     /// `name` on one line, trimmed and at most `ClipboardHistory.maxNameLength` characters; nil when
@@ -350,7 +368,7 @@ extension ClipItem {
                 label: "Pasted at", value: Self.dateLabel(of: copiedAt, now: now, calendar: calendar)
             ))
         }
-        details.append(ClipDetail(label: "Type", value: kind.label))
+        details.append(ClipDetail(label: "Type", value: typeLabel))
         switch kind {
         case .image:
             details.append(ClipDetail(label: "Dimensions", value: "\(pixelWidth ?? 0) x \(pixelHeight ?? 0)"))
@@ -495,6 +513,89 @@ public enum ClipClassifier {
             return end.map { codeEndings.contains($0) } ?? false
         }.count
         return matching >= 2 && matching * 2 >= lines.count
+    }
+}
+
+extension ClipClassifier {
+    public static let emailLabel = "Email"
+    public static let emailSymbol = "envelope"
+    public static let maxEmailClipBytes = 1_024
+
+    /// Last labels of file names and systemd units, lowercase. None is a top-level domain (IANA list, 28 December 2026).
+    public static let nonAddressLastLabels: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg", "pdf", "avif",
+        "service", "socket", "timer",
+    ]
+
+    private static let localPunctuation: Set<Character> = [".", "_", "%", "+", "-", "'"]
+
+    /// Whether `text` is one email address and nothing else but white space around it, `mailto:` before it
+    /// or the form `Name <address>`.
+    public static func isEmailAddress(_ text: String) -> Bool {
+        guard isShortWithAtSign(text) else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return unwrappedAddress(trimmed).map(isAddress) ?? false
+    }
+
+    /// Whether `text` has an `@` and at most `maxEmailClipBytes` bytes. Reads at most one byte more than that:
+    /// text bridged from the pasteboard does not store its UTF-8 length, so asking for it reads all of it.
+    private static func isShortWithAtSign(_ text: String) -> Bool {
+        let at = UInt8(ascii: "@")
+        let stored = text.utf8.withContiguousStorageIfAvailable { bytes in
+            bytes.count <= maxEmailClipBytes && bytes.contains(at)
+        }
+        if let stored { return stored }
+        var count = 0
+        var found = false
+        for byte in text.utf8 {
+            count += 1
+            if count > maxEmailClipBytes { return false }
+            if byte == at { found = true }
+        }
+        return found
+    }
+
+    /// `text` without `mailto:`, or the part in angle brackets of `Name <address>`. nil when the name
+    /// cannot be one.
+    private static func unwrappedAddress(_ text: String) -> Substring? {
+        let scheme = "mailto:"
+        if text.utf8.count >= scheme.utf8.count,
+           zip(text.utf8, scheme.utf8).allSatisfy({ $0 == $1 || ($0 >= 0x41 && $0 <= 0x5A && $0 + 0x20 == $1) }) {
+            return text[text.utf8.index(text.startIndex, offsetBy: scheme.utf8.count)...]
+        }
+        guard text.utf8.last == UInt8(ascii: ">"),
+              let open = text.utf8.firstIndex(of: UInt8(ascii: "<")) else { return text[...] }
+        let name = text[..<open]
+        guard !name.utf8.contains(UInt8(ascii: "@")), !name.utf8.contains(UInt8(ascii: ">")),
+              !name.contains(where: \.isNewline) else { return nil }
+        return text[text.utf8.index(after: open)..<text.utf8.index(before: text.endIndex)]
+    }
+
+    private static func isAddress(_ text: Substring) -> Bool {
+        guard text.utf8.count <= 254, let at = text.utf8.firstIndex(of: UInt8(ascii: "@")) else { return false }
+        let local = text[..<at]
+        let domain = text[text.utf8.index(after: at)...]
+        guard !domain.utf8.contains(UInt8(ascii: "@")) else { return false }
+
+        guard (1...64).contains(local.utf8.count),
+              local.allSatisfy({ isLetter($0) || localPunctuation.contains($0) }),
+              local.first != ".", local.last != ".", !local.contains("..") else { return false }
+
+        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
+        guard domain.utf8.count <= 253, labels.count >= 2, let last = labels.last,
+              labels.allSatisfy({ label in
+                  (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+                      && label.allSatisfy { isLetter($0) || $0 == "-" }
+              }) else { return false }
+
+        let ending = last.lowercased()
+        let hasDigit = ending.utf8.contains { $0 >= 0x30 && $0 <= 0x39 }
+        return last.count >= 2 && (!hasDigit || ending.hasPrefix("xn--")) && !nonAddressLastLabels.contains(ending)
+    }
+
+    /// An ASCII letter or digit, or a letter or number of another script.
+    private static func isLetter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber
     }
 }
 
@@ -905,14 +1006,16 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     public func sections(query: String, filter: ClipFilter, now: Date, calendar: Calendar) -> [ClipSection] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let needle = trimmed.isEmpty ? nil : ClipNeedle(trimmed)
+        let emailLabelMatches = needle?.matches(ClipClassifier.emailLabel) == true
         let kept = items.filter { item in
-            guard filter.matches(item.kind) else { return false }
+            guard filter.matches(item) else { return false }
             guard let needle else { return true }
             return needle.matches(item.text)
                 || item.name.map(needle.matches) == true
                 || item.imageText.map(needle.matches) == true
                 || item.sourceApp.map(needle.matches) == true
                 || needle.matches(item.kind.label)
+                || (emailLabelMatches && item.isEmailAddress)
         }
         let days = ClipDays(now: now, calendar: calendar)
 

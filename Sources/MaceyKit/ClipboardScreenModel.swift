@@ -185,6 +185,26 @@ public final class ClipboardScreenModel: ScreenModel {
         lists.sections
     }
 
+    /// What the empty list says.
+    public var emptyMessage: String {
+        if store.history.items.isEmpty {
+            return "Nothing copied yet. Copy something and it shows up here."
+        }
+        let noun: String
+        switch filter {
+        case .all: return "No clips match. Try a different word or type."
+        case .text: noun = "text clips"
+        case .emails: noun = "email addresses"
+        case .links: noun = "links"
+        case .images: noun = "images"
+        case .colors: noun = "colors"
+        case .files: noun = "files"
+        }
+        return storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "No \(noun) in clipboard history. Press Return to show all types."
+            : "No \(noun) match. Press Return to search all types, or try a different word."
+    }
+
     /// The selected item. When it is gone, the item returned last time, so that a clip listed above it
     /// does not take its place, or else the first one.
     public var selectedItem: ClipItem? {
@@ -248,10 +268,10 @@ public final class ClipboardScreenModel: ScreenModel {
         return SearchResult(
             id: "clip:\(item.id.uuidString)",
             title: item.rowTitle,
-            subtitle: item.kind.label,
+            subtitle: item.typeLabel,
             kind: .command,
             alias: nil,
-            icon: .symbol(name: item.kind.symbol, tintHex: item.kind.tintHex),
+            icon: .symbol(name: item.typeSymbol, tintHex: item.kind.tintHex),
             actions: actions
         )
     }
