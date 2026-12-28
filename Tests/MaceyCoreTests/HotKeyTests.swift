@@ -68,10 +68,10 @@ struct HotKeyTests {
 
     @Test func actionsAreTheLauncherAndRootCommands() {
         let actions = HotKeyAction.allCases
-        #expect(actions.count == 31)
+        #expect(actions.count == 33)
         #expect(actions.first == .launcher)
-        #expect(Set(actions.map(\.id)).count == 31)
-        #expect(Set(actions.map(\.defaultsKey)).count == 31)
+        #expect(Set(actions.map(\.id)).count == 33)
+        #expect(Set(actions.map(\.defaultsKey)).count == 33)
         #expect(!actions.contains { $0.id == "macey.web-search" })
         #expect(actions.dropFirst().map(\.id) == CommandCatalog.all.filter(\.listedInRoot).map(\.id))
         #expect(HotKeyAction.launcher.target == nil)
@@ -96,6 +96,7 @@ struct HotKeyTests {
         for command in CommandCatalog.all where command.listedInRoot {
             let actions = SearchResult.command(command).actions
             let runs = HotKeyAction.command(command).layout != nil || CommandCatalog.systemCommands.contains(command)
+                || CommandCatalog.pasteSequence.contains(command)
             #expect(actions.map(\.title) == [runs ? "Run Command" : "Open Command", "Set Hotkey\u{2026}"])
             #expect(actions.last?.id == "set-hotkey")
             #expect(actions.last?.effect == .configureHotKey(command.id))

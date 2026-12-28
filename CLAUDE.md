@@ -66,6 +66,10 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - `VisionTextRecognizer` reads an image in overlapping tiles of at most 1,024 px, because Vision misses small text in a larger image; `ImageTextLayout` (MaceyCore) joins and orders the lines. Give Vision each tile as a bitmap of its own, never a `CGImage.cropping(to:)` result: that crashed Core Image.
 - The text read in an image is `ClipItem.imageText`, kept only in the clipboard history's `history.json`. Never log it, and change it only through `ClipboardStore.setImageText`.
 - Clipboard search must list exactly what `range(of:options: .caseInsensitive)` finds in a clip's text, image text, source app and type. The byte scan in `ClipNeedle` decides only ASCII text between ASCII neighbours.
+- Paste Sequentially (`PasteSequencer`) fixes its walk through the history at the first press. Only a recorded copy (`ClipboardStore.copiesRecorded`), the timeout or Restart Paste Sequence starts it again.
+- A sequential paste never calls `moveToTop` and ignores `copyInstead`. It calls the watcher's `poll()` before reading history, and waits `settle` after every paste so the next pasteboard write cannot overtake a Cmd V.
+- Every `PasteSequencer` failure goes through `report`. Presses made while its alert is up arrive only after it closes, so they are dropped after the `afterAlert` wait, not before.
+- `SystemPaster` sends Cmd V, so it must not be a registered hotkey. `PasteSequencer` checks this and reports it.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
 - Switch Windows lists and controls other apps' windows through `WindowListing`, implemented by `SystemWindowAccess`. `AXUIElementSetMessagingTimeout` applies only to the exact element object it is called on, so set it on every element before messaging it, and never change the process-wide timeout.

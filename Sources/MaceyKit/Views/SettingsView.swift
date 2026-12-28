@@ -272,6 +272,18 @@ struct SettingsView: View {
                         + "Paste with Formatting stays in the Cmd K actions."
                     : "Return pastes or copies clipboard text with its formatting. Shift Return uses plain text."
             )
+            Toggle("Add a line break after text pasted in sequence", isOn: $paste.sequenceLineBreak)
+            Picker("Paste Sequentially starts again after", selection: $paste.sequenceTimeout) {
+                Text("10 seconds").tag(PasteSequenceTimeout.tenSeconds)
+                Text("1 minute").tag(PasteSequenceTimeout.oneMinute)
+                Text("5 minutes").tag(PasteSequenceTimeout.fiveMinutes)
+            }
+            caption(
+                "Paste Sequentially pastes your newest copy, then the one before it each time you press its hotkey. "
+                    + "It always pastes, whatever Return does. A new copy, this long without a press, or Restart Paste "
+                    + "Sequence starts it again from the newest. With the line break on, text is pasted as plain text. "
+                    + "Set the hotkey in Settings > Shortcuts."
+            )
             LabeledContent("Accessibility") {
                 Text(model.accessibilityGranted ? "Allowed" : "Not allowed")
             }

@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
     private var imageTextReader: ImageTextReader?
+    private var pasteSequencer: PasteSequencer?
     private var snippetExpander: SnippetExpander?
     private var scriptRuns: ScriptRunCenter?
     private let updater: (any AppUpdating)?
@@ -72,6 +73,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             runSystemCommand: { command in
                 Task { @MainActor in await systemCommands.perform(command) }
+            },
+            pasteSequence: { [weak self] command in
+                switch command {
+                case .next: self?.pasteSequencer?.press(panelWasOpen: true)
+                case .restart: self?.pasteSequencer?.restart()
+                }
             }
         )
         let paster = SystemPaster()
@@ -88,6 +95,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         imageTextReader = reader
         watcher.start()
         pasteboardWatcher = watcher
+        let sequencer = PasteSequencer(
+            store: clipboardStore,
+            clipboard: clipboard,
+            frontApps: frontApps,
+            permission: permission,
+            paster: paster,
+            settings: pasteSettings,
+            capture: { [weak watcher] in watcher?.poll() },
+            pasteKeyIsBound: { [weak hotKeys] in hotKeys?.action(holding: PasteSequencer.pasteKey) != nil },
+            report: Self.reportPasteSequenceFailure,
+            openSettings: { [weak self] in self?.settingsWindow?.show() }
+        )
+        pasteSequencer = sequencer
         let snippetStore = SnippetStore()
         let inserter = SnippetInserter(clipboard: clipboard, typer: paster)
         let expander = SnippetExpander(
@@ -263,6 +283,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 performer.perform(.system(command))
             case .settings:
                 self?.settingsWindow?.show()
+            case .pasteSequence(.next):
+                let panelWasOpen = panelController?.isVisible ?? false
+                panelController?.hide()
+                sequencer.press(panelWasOpen: panelWasOpen)
+            case .pasteSequence(.restart):
+                sequencer.restart()
             case .webSearch:
                 break
             }
@@ -316,6 +342,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
         return failure == .permission && response == .alertFirstButtonReturn
+    }
+
+    /// Returns whether the user chose the failure's action.
+    private static func reportPasteSequenceFailure(_ failure: PasteSequenceFailure) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Paste Sequentially"
+        alert.informativeText = failure.message
+        if let actionTitle = failure.actionTitle {
+            alert.addButton(withTitle: actionTitle)
+            alert.addButton(withTitle: "Cancel")
+        } else {
+            alert.addButton(withTitle: "OK")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        return failure.actionTitle != nil && response == .alertFirstButtonReturn
     }
 
     private static func runningApplication(at url: URL) -> NSRunningApplication? {

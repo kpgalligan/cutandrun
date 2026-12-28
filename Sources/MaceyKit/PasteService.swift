@@ -118,6 +118,9 @@ public final class SystemAccessibilityPermission: AccessibilityPermission {
 @MainActor
 public protocol Pasting: AnyObject {
     func paste(into app: FrontApp)
+    /// Sends Cmd V to `app` and returns once the keys are posted. Activates `app` and waits 120 ms
+    /// first, only when it is not frontmost.
+    func pasteNow(into app: FrontApp) async
 }
 
 /// Replaces a typed keyword with the clipboard's contents: Delete presses, Cmd V, then Left Arrow
@@ -145,6 +148,14 @@ public final class SystemPaster: Pasting, SnippetTyping {
             try? await Task.sleep(for: .milliseconds(120))
             Self.press(Self.vKeyCode, flags: .maskCommand)
         }
+    }
+
+    public func pasteNow(into app: FrontApp) async {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+            Self.activate(app)
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        Self.press(Self.vKeyCode, flags: .maskCommand)
     }
 
     public func insert(into app: FrontApp?, deleting: Int, leftMoves: Int) {

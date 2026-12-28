@@ -269,7 +269,7 @@ extension SearchResult {
     fileprivate static func command(_ command: CommandDescriptor, preferences: LauncherPreferences) -> SearchResult {
         let action: ResultAction
         switch command.target {
-        case .windowLayout, .system:
+        case .windowLayout, .system, .pasteSequence:
             action = ResultAction(id: "run-command", title: "Run Command", effect: command.effect(query: ""))
         default:
             action = ResultAction(id: "open-command", title: "Open Command", effect: command.effect(query: ""))

@@ -6,6 +6,7 @@ public enum CommandTarget: Hashable, Sendable {
     case windowLayout(WindowLayout)
     case system(SystemCommand)
     case settings
+    case pasteSequence(PasteSequenceCommand)
 }
 
 public struct CommandDescriptor: Hashable, Sendable, Identifiable {
@@ -61,6 +62,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
             return .system(command)
         case .settings:
             return .openSettings
+        case .pasteSequence(let command):
+            return .pasteSequence(command)
         }
     }
 }
@@ -89,6 +92,35 @@ public enum CommandCatalog {
         listedInRoot: true,
         usableAsFallback: false
     )
+
+    /// Found by search, not listed when empty.
+    public static let pasteSequence: [CommandDescriptor] = PasteSequenceCommand.allCases.map { command in
+        let title: String
+        let description: String
+        let symbol: String
+        switch command {
+        case .next:
+            title = "Paste Sequentially"
+            description = "Paste the next older copy each time"
+            symbol = "list.clipboard"
+        case .restart:
+            title = "Restart Paste Sequence"
+            description = "Start again from the newest copy"
+            symbol = "arrow.counterclockwise"
+        }
+        return CommandDescriptor(
+            id: "macey.\(command.rawValue)",
+            title: title,
+            subtitle: "Clipboard History · \(description)",
+            alias: nil,
+            symbol: symbol,
+            tintHex: "#a8482a",
+            target: .pasteSequence(command),
+            listedInRoot: true,
+            usableAsFallback: false,
+            listedWhenEmpty: false
+        )
+    }
 
     public static let snippets = CommandDescriptor(
         id: "macey.snippets",
@@ -231,8 +263,8 @@ public enum CommandCatalog {
         listedWhenEmpty: false
     )
 
-    public static let all: [CommandDescriptor] = [
-        clipboardHistory, snippets, askAI, windowManagement, switchWindows, savedLayouts,
+    public static let all: [CommandDescriptor] = [clipboardHistory] + pasteSequence + [
+        snippets, askAI, windowManagement, switchWindows, savedLayouts,
     ]
         + windowLayouts + phase1 + [browseFolders, settings] + systemCommands + [scriptCommands]
 

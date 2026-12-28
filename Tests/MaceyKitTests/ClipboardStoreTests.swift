@@ -60,6 +60,10 @@ final class FakePaster: Pasting {
     func paste(into app: FrontApp) {
         pasted.append(app)
     }
+
+    func pasteNow(into app: FrontApp) async {
+        pasted.append(app)
+    }
 }
 
 /// A temp clipboard directory and a defaults suite unique to one test.
@@ -362,6 +366,34 @@ struct ClipboardStoreTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         store.record(.text("b"), source: nil, at: now)
         #expect(store.revision == 3 && store.history.items.isEmpty)
+    }
+
+    @Test func copiesRecordedCountsOnlySavedCopies() throws {
+        let store = enabledStore()
+        #expect(store.copiesRecorded == 0)
+        store.record(.text("a"), source: nil, at: now)
+        store.record(.text("b"), source: nil, at: now + 1)
+        // Merged with the clip that is there.
+        store.record(.text("a"), source: nil, at: now + 2)
+        store.record(.image(png: ClipFixture.png(), width: 3, height: 2), source: nil, at: now + 3)
+        #expect(store.copiesRecorded == 4 && store.history.items.count == 3)
+
+        let image = try #require(store.history.items.first)
+        store.record(.text(" "), source: nil, at: now + 4)
+        store.moveToTop(id: try #require(store.history.items.last?.id), at: now + 5)
+        store.setPinned(true, id: image.id)
+        store.setImageText("words", forImageFile: try #require(image.imageFile))
+        store.remove(id: image.id)
+        store.clearUnpinned()
+        #expect(store.copiesRecorded == 4)
+
+        let file = fixture.directory.appendingPathComponent("history.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.record(.text("c"), source: nil, at: now + 6)
+        store.isEnabled = false
+        store.record(.text("d"), source: nil, at: now + 7)
+        #expect(store.copiesRecorded == 4)
     }
 
     @Test func usageAddsUpRegularFiles() async throws {

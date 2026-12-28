@@ -12,6 +12,7 @@ public final class SystemActionPerformer: ActionPerforming {
     private let quitApplication: (@MainActor (URL) -> Void)?
     private let configureHotKey: (@MainActor (String) -> Void)?
     private let runSystemCommand: (@MainActor (SystemCommand) -> Void)?
+    private let pasteSequence: (@MainActor (PasteSequenceCommand) -> Void)?
 
     public convenience init(
         pasteboard: NSPasteboard = .general,
@@ -26,8 +27,10 @@ public final class SystemActionPerformer: ActionPerforming {
         openSettings: (@MainActor () -> Void)? = nil,
         configureHotKey: (@MainActor (String) -> Void)? = nil,
         quitApplication: (@MainActor (URL) -> Void)? = nil,
-        runSystemCommand: (@MainActor (SystemCommand) -> Void)? = nil
+        runSystemCommand: (@MainActor (SystemCommand) -> Void)? = nil,
+        pasteSequence: (@MainActor (PasteSequenceCommand) -> Void)? = nil
     ) {
+        self.pasteSequence = pasteSequence
         self.runSystemCommand = runSystemCommand
         self.quitApplication = quitApplication
         self.pasteboard = pasteboard
@@ -50,6 +53,8 @@ public final class SystemActionPerformer: ActionPerforming {
             applyLayout?(layout)
         case .system(let command):
             runSystemCommand?(command)
+        case .pasteSequence(let command):
+            pasteSequence?(command)
         case .openSettings:
             openSettings?()
         case .configureHotKey(let id):

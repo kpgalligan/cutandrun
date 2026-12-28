@@ -64,6 +64,8 @@ public enum ActionEffect: Hashable, Sendable {
     case openSettings
     /// A command id. Performed by `ActionPerforming`; dismisses and records no usage.
     case configureHotKey(String)
+    /// Performed by `ActionPerforming`; records usage and dismisses.
+    case pasteSequence(PasteSequenceCommand)
     /// A folder. Performed by `ActionPerforming`; dismisses and records no usage.
     case openInTerminal(URL)
 }

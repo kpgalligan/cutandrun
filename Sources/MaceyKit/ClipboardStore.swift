@@ -48,6 +48,8 @@ public final class ClipboardStore {
     public private(set) var history: ClipboardHistory
     /// Goes up by one with every saved change to `history`.
     public private(set) var revision = 0
+    /// Goes up by one each time `record` saves a copy, new or merged. Nothing else changes it.
+    @ObservationIgnored public private(set) var copiesRecorded = 0
     public private(set) var limit: ClipboardLimit
     public private(set) var imageLimit: ClipboardImageLimit
     private var storedEnabled: Bool
@@ -270,8 +272,9 @@ public final class ClipboardStore {
         candidate.insert(item, unpinnedLimit: limit.rawValue)
         if item.kind == .image { _ = removeImages(from: &candidate, over: imageLimit) }
         _ = candidate.removeExpired(retention: retention, now: now())
-        guard commit(candidate, created: created), item.kind == .image, let file = item.imageFile,
-              unreadImageFiles.contains(file) else { return }
+        guard commit(candidate, created: created) else { return }
+        copiesRecorded += 1
+        guard item.kind == .image, let file = item.imageFile, unreadImageFiles.contains(file) else { return }
         onUnreadImages?(file)
     }
 

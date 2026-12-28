@@ -61,6 +61,10 @@ public final class PanelController {
         model.onDismiss = { [weak self] in self?.hide() }
     }
 
+    public var isVisible: Bool {
+        panel.isVisible
+    }
+
     public func toggle() {
         if panel.isVisible {
             hide()
