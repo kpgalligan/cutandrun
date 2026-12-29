@@ -17,7 +17,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </style><body><main><section id="cut-and-run-vs-raycast-for-mac" class="level1">
 <header><p>MACOS &nbsp; / &nbsp; FEATURE REVIEW</p><h1>Cut and Run <span>vs.</span> Raycast</h1></header>
 <p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
-<p><strong>124 workflows reviewed</strong> · 23 present · 46 partial · 55 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, eight workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
+<p><strong>124 workflows reviewed</strong> · 25 present · 46 partial · 53 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, ten workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
 <p>All six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments, back up the launcher and run a saved AI prompt on selected text. AI requests are still text only, with no files, images, tools or chat library.</p>
 <p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. All six are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
@@ -74,7 +74,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 34 catalog entries include 17 layouts, ten screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text, with a trust choice and a hotkey for each, and from other apps' menus. With those changes, 1,014 Swift tests passed in 55 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, the Services item in their menus, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 35 catalog entries include 17 layouts, eleven screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text, with a trust choice and a hotkey for each, and from other apps' menus. After those, the emoji and symbols row changed for the new picker, and the update, menu bar and preferences rows for the updater in published builds. With those changes, 1,051 Swift tests passed in 58 suites. The app was not built again for the picker. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, the Services item in their menus, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -151,9 +151,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#writing-notes-and-focus">Writing, notes and focus</a></td>
+<td style="text-align: right;">1</td>
 <td style="text-align: right;">0</td>
-<td style="text-align: right;">0</td>
-<td style="text-align: right;">7</td>
+<td style="text-align: right;">6</td>
 </tr>
 <tr>
 <td><a href="#extensions-and-automation">Extensions and automation</a></td>
@@ -181,9 +181,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#preferences-and-maintenance">Preferences and maintenance</a></td>
-<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
 <td style="text-align: right;">4</td>
-<td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
 </tr>
 <tr>
 <td><a href="#backup-sync-and-organizations">Backup, sync and organizations</a></td>
@@ -193,9 +193,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><strong>All workflows</strong></td>
-<td style="text-align: right;"><strong>23</strong></td>
+<td style="text-align: right;"><strong>25</strong></td>
 <td style="text-align: right;"><strong>46</strong></td>
-<td style="text-align: right;"><strong>55</strong></td>
+<td style="text-align: right;"><strong>53</strong></td>
 </tr>
 </tbody>
 </table>
@@ -337,7 +337,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Bind a global shortcut to a command, detect conflicts and clear the binding.</td>
-<td>The launcher, 30 listed commands, indexed apps and individual scripts can have global bindings. A script’s hotkey opens its screen, where Return runs it. Conflict handling protects the launcher. Quicklinks lack bindings.</td>
+<td>The launcher, 34 listed commands, indexed apps and individual scripts can have global bindings. A script’s hotkey opens its screen, where Return runs it. Conflict handling protects the launcher. Quicklinks lack bindings.</td>
 </tr>
 <tr>
 <td>Discover useful bindings</td>
@@ -960,7 +960,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="writing-notes-and-focus" class="level2 area">
 <h2>Writing, notes and focus</h2>
 <p><strong>Raycast</strong> · <a href="https://www.raycast.com/changelog/macos">Mac releases</a> · <a href="https://manual.raycast.com/emoji-symbols">Emoji and symbols</a> · <a href="https://manual.raycast.com/translate">Translate</a> · <a href="https://www.raycast.com/changelog/macos/2-17">Mac v2.17</a> · <a href="https://manual.raycast.com/notes">Notes</a> · <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10</a> · <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> · <a href="https://manual.raycast.com/focus">Focus</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/AskAIScreenModel.swift">AskAIScreenModel</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/CommandCatalog.swift">CommandCatalog</a> · <a href="../Sources/MaceyCore/RootSearch.swift">RootSearch</a> · <a href="../Sources/MaceyKit/SnippetsScreenModel.swift">SnippetsScreenModel</a> · <a href="../Sources/MaceyKit/AskAIScreenModel.swift">AskAIScreenModel</a> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyCore/Emoji.swift">Emoji</a> · <a href="../Sources/MaceyCore/EmojiData.swift">EmojiData</a> · <a href="../Sources/MaceyKit/EmojiSupport.swift">EmojiSupport</a> · <a href="../Sources/MaceyKit/EmojiStore.swift">EmojiStore</a> · <a href="../Sources/MaceyKit/EmojiScreenModel.swift">EmojiScreenModel</a> · <a href="../Sources/MaceyKit/Views/EmojiView.swift">EmojiView</a> · <a href="../Tests/MaceyCoreTests/EmojiTests.swift">EmojiTests</a> · <a href="../Tests/MaceyKitTests/EmojiStoreTests.swift">EmojiStoreTests</a> · <a href="../Tests/MaceyKitTests/EmojiScreenTests.swift">EmojiScreenTests</a></p>
 <table>
 <thead>
 <tr>
@@ -974,10 +974,10 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tbody>
 <tr>
 <td>Pick emoji and symbols</td>
-<td><b class="Missing">Missing</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Search Unicode names, categories and custom keywords. Pin, choose skin tones, copy or paste. Use colon completion in Raycast fields.</td>
-<td>A snippet can contain an emoji, but there is no picker, symbol index, autocomplete or system picker replacement.</td>
+<td>Search Emoji and Symbols opens a grid of 1,923 emoji and 415 text symbols, by Unicode category until you type. Search finds CLDR names and English keywords. Return pastes and ⌘Return copies. ⌘P pins, recent picks are listed, and one skin tone applies to all. Emoji newer than the running macOS are left out. No custom keywords, colon completion, mixed skin tones or search from the root.</td>
 </tr>
 <tr>
 <td>Define a word</td>
@@ -1279,7 +1279,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="preferences-and-maintenance" class="level2 area">
 <h2>Preferences and maintenance</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/settings">Settings</a> · <a href="https://manual.raycast.com/quickstart">Quickstart</a> · <a href="https://manual.raycast.com/themes">Themes</a> · <a href="https://manual.raycast.com/wrapped">Wrapped</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/LauncherPanel.swift">LauncherPanel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Sources/MaceyKit/Theme.swift">Theme</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Tests/MaceyKitTests/PanelFrameTests.swift">PanelFrameTests</a> · <a href="../Sources/MaceyKit/LoginItem.swift">LoginItem</a> · <a href="../docs/launcher-settings.md">Launcher guide</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyKit/AppDelegate.swift">AppDelegate</a> · <a href="../Sources/MaceyKit/SettingsModel.swift">SettingsModel</a> · <a href="../Sources/MaceyKit/Views/SettingsView.swift">SettingsView</a> · <a href="../Sources/MaceyKit/LauncherPanel.swift">LauncherPanel</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Sources/MaceyKit/Theme.swift">Theme</a> · <a href="../Tests/MaceyKitTests/SettingsTests.swift">SettingsTests</a> · <a href="../Tests/MaceyKitTests/PanelFrameTests.swift">PanelFrameTests</a> · <a href="../Sources/MaceyKit/LoginItem.swift">LoginItem</a> · <a href="../docs/launcher-settings.md">Launcher guide</a> · <a href="../Sources/MaceyKit/AppUpdating.swift">AppUpdating</a> · <a href="../App/SparkleUpdater.swift">SparkleUpdater</a> · <a href="../docs/releasing.md">Releasing guide</a></p>
 <table>
 <thead>
 <tr>
@@ -1296,7 +1296,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Launch at login and choose whether the menu bar icon is visible.</td>
-<td>Settings → General has Launch at login and links to Login Items when macOS needs approval. The menu bar icon offers Show, Settings, Stop Running Scripts and Quit. No option to hide the icon.</td>
+<td>Settings → General has Launch at login and links to Login Items when macOS needs approval. The menu bar icon offers Show, Settings, Check for Updates…, Stop Running Scripts and Quit, and shows a dot while an update waits. No option to hide the icon.</td>
 </tr>
 <tr>
 <td>Control the launcher window</td>
@@ -1324,14 +1324,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Search settings, choose region and input source, customize individual extensions, configure connection settings and view release information.</td>
-<td>General covers login, launcher backup, paste, window tiling, clipboard, scripts and Ask AI. Launcher, Quicklinks, Snippets and Shortcuts cover launcher preferences, links, snippet transfers and bindings. No preference search, regional override or connection settings.</td>
+<td>General covers login, launcher backup, paste, window tiling, clipboard, scripts, Ask AI and updates, and shows the installed version. Launcher, Quicklinks, Snippets and Shortcuts cover launcher preferences, links, snippet transfers and bindings. No preference search, regional override or connection settings.</td>
 </tr>
 <tr>
 <td>Check for updates</td>
-<td><b class="Missing">Missing</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Use About for version information, update checks, release notes and support.</td>
-<td>No comparable in-app updater, release notes or feedback flow in this project.</td>
+<td>Published builds check for updates daily and verify the signature of each one. A waiting update puts a dot on the menu bar icon and “Update Available” in its menu. Check for Updates… is in the menus. Settings → General shows the version and has a switch for the daily check. The update window links to the release page. No inline release notes or support flow, and local builds do not update.</td>
 </tr>
 <tr>
 <td>Review usage</td>

@@ -20,6 +20,7 @@ Clipboard history has been the focus so far.
 - **Launcher:** find apps, files and commands. Set aliases, favorites, Quicklinks and global hotkeys.
 - **Clipboard history:** search, preview, pin and paste past copies, with their formatting or as plain text. Filter by type, including email addresses. Edit a text clip in place, or name any clip so search finds it. Paste several in a row with one hotkey, newest first. Delete what you copied in the last few minutes, or clear everything, after a confirmation.
 - **Snippets:** save text you reuse and insert it from the launcher or by typing a keyword.
+- **Emoji and symbols:** find an emoji or a text symbol such as ⌘ or → by name and paste it. Pin the ones you use most and pick a skin tone.
 - **Window management:** tile windows, switch between them by title, and save and restore layouts.
 - **Folder browser:** move through folders without leaving the launcher.
 - **Calculator:** arithmetic, percentages, and unit and time zone conversions as you type.
@@ -88,3 +89,5 @@ The code still uses the app's old name, Macey, in module names such as `MaceyKit
 I plan to release this as open source but haven't chosen a license yet.
 
 The app bundles [Sparkle](https://sparkle-project.org), which installs its updates, under Sparkle's MIT license. The full text is in [App/Acknowledgements.txt](App/Acknowledgements.txt).
+
+The emoji names, keywords and order come from Unicode's emoji and CLDR data, under the Unicode License V3, which is in the same file.

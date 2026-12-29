@@ -135,6 +135,20 @@ public enum CommandCatalog {
     )
 
     /// Found by search, not listed when empty.
+    public static let emoji = CommandDescriptor(
+        id: "macey.emoji",
+        title: "Search Emoji and Symbols",
+        subtitle: "Find and paste an emoji or symbol",
+        alias: "em",
+        symbol: "face.smiling",
+        tintHex: "#b7791f",
+        target: .screen(.emojiPicker),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
+    /// Found by search, not listed when empty.
     public static let aiPrompts = CommandDescriptor(
         id: "macey.ai-prompts",
         title: "AI Prompts",
@@ -278,7 +292,7 @@ public enum CommandCatalog {
     )
 
     public static let all: [CommandDescriptor] = [clipboardHistory] + pasteSequence + [
-        snippets, askAI, aiPrompts, windowManagement, switchWindows, savedLayouts,
+        snippets, emoji, askAI, aiPrompts, windowManagement, switchWindows, savedLayouts,
     ]
         + windowLayouts + phase1 + [browseFolders, settings] + systemCommands + [scriptCommands]
 

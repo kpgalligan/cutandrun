@@ -121,6 +121,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         expander.refresh()
         snippetExpander = expander
         let promptStore = AIPromptStore()
+        let emojiStore = EmojiStore()
+        let emojiSource = EmojiCatalogSource()
         let selectionReader = SystemSelectionReader()
         let scripts = ScriptStore()
         let scriptRuns = ScriptRunCenter(runner: ScriptRunner())
@@ -281,6 +283,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         list.select(id: savedID)
                     }
                 }
+            case .emojiPicker:
+                return EmojiScreenModel(
+                    query: query,
+                    catalog: emojiSource.catalog,
+                    store: emojiStore,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster,
+                    pasteSettings: pasteSettings
+                )
             case .aiPromptRun:
                 return AIPromptRunModel.make(
                     query: query,

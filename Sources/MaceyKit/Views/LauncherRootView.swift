@@ -116,6 +116,8 @@ struct LauncherRootView: View {
             AIPromptEditorView(model: model, editor: promptEditor)
         } else if let promptRun = model.top as? AIPromptRunModel {
             AIPromptRunView(model: model, screen: promptRun)
+        } else if let emoji = model.top as? EmojiScreenModel {
+            EmojiView(model: model, screen: emoji)
         }
     }
 

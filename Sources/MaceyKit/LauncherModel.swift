@@ -265,6 +265,18 @@ public final class LauncherModel {
         }
     }
 
+    /// Left (-1) or Right (1) in the emoji grid. Returns false, so that the key moves the caret, on every
+    /// other screen, while the action list or a preview is open and when the grid is empty.
+    @discardableResult
+    public func moveSelectionSideways(by delta: Int) -> Bool {
+        followSelection()
+        guard !actionsVisible, previewURL == nil, let emoji = top as? EmojiScreenModel,
+              emoji.moveSideways(by: delta) else { return false }
+        closedItselfAt = nil
+        preview = nil
+        return true
+    }
+
     public func performPrimary() {
         followSelection()
         reportReturnWithoutResult()

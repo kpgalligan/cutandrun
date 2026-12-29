@@ -138,6 +138,16 @@ public enum Theme {
     public static let snippetDetailFontSize: CGFloat = 13
     public static let snippetEditorFieldRowHeight: CGFloat = 44
 
+    // Emoji and symbols: 16 cells and the padding fill the panel's width
+    public static let emojiBodyHeight: CGFloat = 440
+    public static let emojiCellSize: CGFloat = 46
+    public static let emojiGridPadding: CGFloat = 12
+    public static let emojiGlyphSize: CGFloat = 28
+    public static let emojiSymbolSize: CGFloat = 22
+    public static let emojiDetailHeight: CGFloat = 40
+    public static let emojiDetailGlyphSize: CGFloat = 20
+    public static let emojiDetailFontSize: CGFloat = 13
+
     // Window management
     public static let windowBodyHeight: CGFloat = 440
     public static let windowListWidth: CGFloat = 312

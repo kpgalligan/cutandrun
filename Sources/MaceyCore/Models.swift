@@ -42,6 +42,7 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let aiPrompts = ScreenID(rawValue: "macey.ai-prompts")
     public static let aiPromptEditor = ScreenID(rawValue: "macey.ai-prompt-editor")
     public static let aiPromptRun = ScreenID(rawValue: "macey.ai-prompt-run")
+    public static let emojiPicker = ScreenID(rawValue: "macey.emoji")
 }
 
 public enum SystemCommand: String, CaseIterable, Hashable, Sendable {
