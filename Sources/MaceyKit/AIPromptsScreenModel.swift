@@ -39,6 +39,7 @@ public final class AIPromptsScreenModel: ScreenModel {
     static let deleteFailedNotice = "Could not delete the prompt. Try again."
     static let trustFailedNotice = "Could not save the change. Try again."
     static let restoreFailedNotice = "Could not restore the built-in prompts. Try again."
+    static let noTextNotice = "The menu item came with no text, so prompts run on the text selected in the front app."
 
     public let title = "AI Prompts"
     public let placeholder = "Search prompts by name or instruction"
@@ -48,6 +49,10 @@ public final class AIPromptsScreenModel: ScreenModel {
     private var storedQuery: String
     private var storedSelection = 0
     private var problem: String?
+    /// The text another app's menu item handed over. While it is set, prompts run on it and not on the selection.
+    public private(set) var given: AIPromptHandoff?
+    /// What `given` is and where the answer goes, nil without it. Built once, because the text has no length limit here.
+    public private(set) var givenLine: String?
 
     public init(query: String, store: AIPromptStore) {
         self.storedQuery = query
@@ -69,7 +74,7 @@ public final class AIPromptsScreenModel: ScreenModel {
                 prompt,
                 subtitle: prompt.instruction.split(whereSeparator: \.isNewline).first.map(String.init) ?? "",
                 actions: [
-                    AIPromptStore.runAction(prompt),
+                    AIPromptStore.runAction(prompt, onGivenText: given != nil),
                     editAction(prompt),
                     AIPromptStore.hotKeyAction(prompt),
                 ] + trustActions(prompt) + [
@@ -112,9 +117,28 @@ public final class AIPromptsScreenModel: ScreenModel {
         return shortcuts
     }
 
-    /// Why the last change failed, or that no change can be saved.
+    private static func line(for given: AIPromptHandoff) -> String {
+        let destination = given.target.map { "The answer goes to \($0.name)." }
+            ?? "There is no app to paste into, so the answer is copied."
+        return "Text from the menu: \(AIPromptRunModel.characters(given.text.count)), starting "
+            + "“\(AIPromptRequest.excerpt(given.text, limit: 40))”. \(destination)"
+    }
+
+    /// Why the last change failed, that no change can be saved, or that the menu item came with no text.
     public var notice: String? {
-        store.isReadOnly ? Self.readOnlyNotice : problem
+        store.isReadOnly && problem != Self.noTextNotice ? Self.readOnlyNotice : problem
+    }
+
+    /// Replaces `given`. nil clears it and says that the menu item came with no text.
+    func take(_ handoff: AIPromptHandoff?) {
+        given = handoff
+        givenLine = handoff.map(Self.line)
+        problem = handoff == nil ? Self.noTextNotice : nil
+    }
+
+    public func teardown() {
+        given = nil
+        givenLine = nil
     }
 
     public func moveSelection(by delta: Int) {

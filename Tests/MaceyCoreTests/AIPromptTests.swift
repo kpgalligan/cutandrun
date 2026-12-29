@@ -175,6 +175,67 @@ struct AIPromptTests {
         #expect(AIPromptRequest.replacement(answer: "new", for: " \n") == " \nnew")
     }
 
+    // MARK: Comparison
+
+    private static let breaks = ["\u{0B}", "\u{0C}", "\r", "\u{85}", "\u{2028}", "\u{2029}"]
+    private static let spaces = ["\u{A0}", "\u{1680}", "\u{202F}", "\u{205F}", "\u{3000}"]
+        + (0x2000...0x200A).compactMap { Unicode.Scalar($0).map { String(Character($0)) } }
+
+    /// Compares scalars, as `==` on strings also accepts canonically equal ones.
+    private func expectForm(_ text: String, _ form: String) {
+        #expect(Array(AIPromptRequest.comparisonForm(text).unicodeScalars) == Array(form.unicodeScalars))
+        #expect(AIPromptRequest.isSameText(given: text, selection: form))
+        #expect(AIPromptRequest.isSameText(given: form, selection: text))
+    }
+
+    @Test func comparisonIgnoresObjectReplacements() {
+        expectForm("a\u{FFFC}b", "ab")
+        expectForm("\u{FFFC}a b\u{FFFC}\u{FFFC}", "a b")
+    }
+
+    @Test(arguments: breaks)
+    func comparisonTreatsEveryLineBreakAsOne(_ lineBreak: String) {
+        expectForm("a\(lineBreak)b", "a\nb")
+        expectForm("a\(lineBreak)\(lineBreak)b", "a\n\nb")
+    }
+
+    @Test func aCRLFIsOneBreak() {
+        expectForm("a\r\nb", "a\nb")
+        expectForm("a\r\n\r\nb", "a\n\nb")
+        expectForm("a\n\rb", "a\n\nb")
+        expectForm("a\r\u{FFFC}\nb", "a\nb")
+    }
+
+    @Test(arguments: spaces)
+    func comparisonTreatsEverySpaceAsOne(_ space: String) {
+        expectForm("a\(space)b", "a b")
+        expectForm("a\(space)\(space)b", "a  b")
+    }
+
+    @Test func comparisonIgnoresTheEnds() {
+        expectForm(" \t\na b\n \t", "a b")
+    }
+
+    @Test func comparisonAppliesEveryRule() {
+        expectForm("\u{A0}\u{FFFC}One\u{A0}two\r\nthree\u{2028}\u{FFFC}four\u{2003}five\r\n", "One two\nthree\nfour five")
+        #expect(AIPromptRequest.isSameText(given: "one two\nthree ", selection: "one\u{A0}two\r\n\u{FFFC}three"))
+    }
+
+    @Test(arguments: [
+        ("a b", "a  b"), ("a b", "a\tb"), ("ab", "a\u{200B}b"), ("ab", "a\u{200D}b"), ("ab", "a\u{FEFF}b"),
+        ("ab", "a\u{AD}b"), ("word", "ward"), ("word", "Word"), ("a\nb", "a\n\nb"), ("a b", "a\nb"),
+        ("a.", "a"), ("\"a\"", "“a”"),
+    ])
+    func nearMissesAreNotTheSameText(_ given: String, _ selection: String) {
+        #expect(!AIPromptRequest.isSameText(given: given, selection: selection))
+        #expect(!AIPromptRequest.isSameText(given: selection, selection: given))
+    }
+
+    @Test(arguments: ["", "Plain text.", "Two  spaces\n\nand\ta tab", "ZW\u{200B}J \u{200D} \u{FEFF}x \u{AD}y", "Caf\u{E9} e\u{301}"])
+    func textWithoutDifferencesIsItsOwnForm(_ text: String) {
+        #expect(Array(AIPromptRequest.comparisonForm(text).unicodeScalars) == Array(text.unicodeScalars))
+    }
+
     // MARK: Catalog
 
     @Test func commandOpensTheScreen() {

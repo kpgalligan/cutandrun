@@ -6,6 +6,17 @@ import Observation
 public enum AIPromptTextSource: Hashable, Sendable {
     case selection
     case clipboard
+    /// Handed over by the menu item in another app.
+    case given
+}
+
+/// What a read of the selection said about given text when the screen opened.
+enum AIPromptGivenCheck: Hashable, Sendable {
+    /// The selection is the given text (`AIPromptRequest.isSameText`).
+    case matched
+    /// The app does not share its selection, or Accessibility is off.
+    case unreadable
+    case unconfirmed
 }
 
 /// Why there is no text to run a prompt on.
@@ -25,7 +36,7 @@ public enum AIPromptInputProblem: Hashable, Sendable {
 public struct AIPromptPreview: Hashable, Sendable {
     public let prompt: AIPrompt
     public let source: AIPromptTextSource
-    /// The selected or copied text, untrimmed.
+    /// The selected, copied or given text, untrimmed.
     public let text: String
     public let editability: SelectionEditability
     public let model: AIModel
@@ -52,7 +63,8 @@ public enum AIPromptRunPhase: Hashable, Sendable {
 }
 
 /// Runs one prompt: reads the selection, shows the request, sends it on Return, then pastes or copies the
-/// answer. A trusted prompt sends the selection as soon as it is read. The text and the answer live only here.
+/// answer. A trusted prompt sends the selection as soon as it is read. Text handed over by the menu item in
+/// another app takes the place of the selection. The text and the answer live only here.
 @MainActor
 @Observable
 public final class AIPromptRunModel: ScreenModel, PasteSource {
@@ -67,13 +79,13 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     static let inFrontNote = "Cut and Run was in front, so nothing was sent yet."
 
     public let title = "Run Prompt"
-    /// The app that was frontmost when the screen opened.
+    /// The app that was frontmost when the screen opened, or when the menu item handed over the given text.
     public let target: FrontApp?
 
     @ObservationIgnored private let prompt: AIPrompt
     @ObservationIgnored private let store: AIPromptStore
-    /// Whether the text goes out as soon as it is read: the prompt is trusted and Cut and Run was not the
-    /// active app, so the selection is in the app the user is looking at. Fixed for the run.
+    /// Whether the text goes out as soon as it is read: the prompt is trusted, and either the text was given or
+    /// Cut and Run was not the active app, so the selection is in the app the user is looking at. Fixed for the run.
     @ObservationIgnored private let sendsAtOnce: Bool
     @ObservationIgnored private let reader: any SelectionReading
     @ObservationIgnored private let clipboard: any ClipboardAccess
@@ -101,6 +113,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
 
     public private(set) var phase: AIPromptRunPhase = .review
     public private(set) var preview: AIPromptPreview?
+    /// Set once in `make`, nil without given text. Counts only while `preview` holds the given text.
+    private(set) var givenCheck: AIPromptGivenCheck?
     /// What was streamed so far, untrimmed.
     public private(set) var answer = ""
     /// The stored choice as this run knows it.
@@ -118,10 +132,12 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     /// The running stream, nil when no stream runs.
     @ObservationIgnored public private(set) var streamTask: Task<Void, Never>?
 
-    /// Reads the selection once, and sends it when the prompt is trusted and `appIsActive` is false. nil when
-    /// `query` is not a stored prompt's uuid.
+    /// Reads the selection once, and sends it when the prompt is trusted and `appIsActive` is false. With
+    /// `given` that text is sent instead, whatever `appIsActive` would say, and the selection is only compared
+    /// with it. nil when `query` is not a stored prompt's uuid.
     public static func make(
         query: String,
+        given: AIPromptHandoff?,
         store: AIPromptStore,
         reader: any SelectionReading,
         clipboard: any ClipboardAccess,
@@ -141,15 +157,16 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     ) -> AIPromptRunModel? {
         guard let id = UUID(uuidString: query), let prompt = store.library.prompt(id: id) else { return nil }
         return AIPromptRunModel(
-            prompt: prompt, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
+            prompt: prompt, given: given, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
             permission: permission, paster: paster, pasteSettings: pasteSettings, service: service, keys: keys,
-            appIsActive: appIsActive(), defaults: defaults, now: now, capture: capture, dismiss: dismiss,
+            appIsActive: given == nil && appIsActive(), defaults: defaults, now: now, capture: capture, dismiss: dismiss,
             askForAccess: askForAccess, onClose: onClose
         )
     }
 
     private init(
         prompt: AIPrompt,
+        given: AIPromptHandoff?,
         store: AIPromptStore,
         reader: any SelectionReading,
         clipboard: any ClipboardAccess,
@@ -186,8 +203,13 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         self.dismiss = dismiss
         self.askForAccess = askForAccess
         self.onClose = onClose
-        target = frontApps.current
-        readSelection()
+        if let given {
+            target = given.target
+            use(given)
+        } else {
+            target = frontApps.current
+            readSelection()
+        }
     }
 
     public var promptID: UUID { prompt.id }
@@ -311,6 +333,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         switch preview.source {
         case .selection: text = "selected in \(target?.name ?? "the app")"
         case .clipboard: text = "of copied text"
+        case .given: text = "from the menu"
         }
         return "Sent to Anthropic (\(preview.model.name)): \(Self.characters(preview.text.count)) \(text), "
             + "starting “\(AIPromptRequest.excerpt(preview.text))”."
@@ -322,7 +345,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     public var output: String {
         guard phase == .done, let preview else { return "" }
         switch preview.source {
-        case .selection:
+        case .selection, .given:
             return AIPromptRequest.replacement(answer: answer, for: preview.text)
         case .clipboard:
             return AIPromptRequest.answer(answer)
@@ -332,9 +355,9 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     /// `.done` only: what Return does, why it copies when it does, and where the answer goes.
     public var caption: String? {
         guard phase == .done, let preview else { return nil }
-        let replaces = target != nil && preview.source == .selection
+        let losesFormatting = preview.source == .selection || preview.source == .given && !isUnconfirmed
         var sentences = [pasteProblem, returnSentence(preview)].compactMap { $0 }
-        if replaces { sentences.append("Formatting in the selection is lost.") }
+        if target != nil, losesFormatting { sentences.append("Formatting in the selection is lost.") }
         sentences.append(
             "The answer goes on the clipboard, not in clipboard history. If you close the panel first, it is lost."
         )
@@ -345,15 +368,36 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         guard let app = target?.name else { return "Return copies the answer; there is no app to paste into." }
         if pasteProblem != nil { return "Return copies the answer." }
         if pasteSettings.copyInstead { return "Return copies the answer, as set in Settings." }
+        if isUnconfirmed {
+            return "\(Self.unconfirmed(in: app)), so Return copies the answer."
+        }
         if preview.editability == .readOnly {
             return "The selected text may not be editable in \(app), so Return copies the answer."
         }
         if !permission.isGranted {
             return "Pasting into \(app) needs the Accessibility permission. Return shows how to allow it."
         }
-        return preview.source == .selection
-            ? "Return replaces the selection in \(app); Cmd Z there brings the original back."
-            : "Return pastes the answer at the cursor in \(app)."
+        if replacesSelection {
+            return "Return replaces the selection in \(app); Cmd Z there brings the original back."
+        }
+        if preview.source == .given {
+            return "Cut and Run cannot read the selection in \(app), so it cannot check that your text is still "
+                + "selected there. Return pastes the answer into \(app), over whatever is selected."
+        }
+        return "Return pastes the answer at the cursor in \(app)."
+    }
+
+    /// Whether the text on screen was the selection in `target`, as far as the app said.
+    private var replacesSelection: Bool {
+        preview?.source == .selection || preview?.source == .given && givenCheck == .matched
+    }
+
+    private var isUnconfirmed: Bool {
+        preview?.source == .given && givenCheck == .unconfirmed
+    }
+
+    private static func unconfirmed(in app: String) -> String {
+        "Cut and Run could not confirm that the text from the menu is still selected in \(app)"
     }
 
     // MARK: Commands
@@ -414,10 +458,15 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         }
     }
 
+    /// Whether the request runs.
+    var isBusy: Bool {
+        phase == .waiting || phase == .streaming
+    }
+
     /// Return or Cmd Return was pressed while there was nothing for it to do. Starts the hold again while the
     /// request runs, so that the next press cannot paste an answer that has just arrived.
     func returnPressedWhileBusy() {
-        guard isOpen else { return }
+        guard isBusy else { return }
         shownAt = now()
     }
 
@@ -482,11 +531,15 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         case .noAnswer:
             return "\(app) did not answer within 1 second, so its selection could not be read. \(copied)"
         case .tooLong(let count, let source):
-            let (subject, advice) = source == .selection
-                ? ("The selected text", "Select less") : ("The copied text", "Copy less")
+            let (subject, advice): (String, String)
+            switch source {
+            case .selection: (subject, advice) = ("The selected text", "Select less and run the prompt again.")
+            case .clipboard: (subject, advice) = ("The copied text", "Copy less and run the prompt again.")
+            case .given: (subject, advice) = ("The text from the menu", "Select less and choose the menu item again.")
+            }
             return "\(subject) is \(grouped(count)) characters. Cut and Run sends at most "
                 + "\(grouped(AIPromptRequest.textLimit)) and never cuts text for you. "
-                + "\(advice) and run the prompt again."
+                + advice
         case .clipboardEmpty:
             return "The clipboard holds no text that Cut and Run may read. Copy the text with Cmd C and run the "
                 + "prompt again."
@@ -511,6 +564,37 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
             use(selected, source: .selection, sendingNow: sendsAtOnce)
         case .failure(let failure):
             block(Self.problem(failure))
+        }
+    }
+
+    /// Runs on the text of the menu item. The selection is read once, only to compare the two.
+    private func use(_ given: AIPromptHandoff) {
+        let count = given.text.count
+        guard count <= AIPromptRequest.textLimit else { return block(.tooLong(count: count, source: .given)) }
+        var editability = SelectionEditability.unknown
+        if let target {
+            if permission.isGranted {
+                let selection = reader.selection(in: target)
+                let check = Self.check(given.text, against: selection)
+                if check == .matched, case .success(let selected) = selection { editability = selected.editability }
+                givenCheck = check
+            } else {
+                givenCheck = .unreadable
+            }
+        }
+        use(SelectedText(text: given.text, editability: editability), source: .given, sendingNow: sendsAtOnce)
+    }
+
+    private static func check(
+        _ given: String, against selection: Result<SelectedText, SelectionReadFailure>
+    ) -> AIPromptGivenCheck {
+        switch selection {
+        case .success(let selected):
+            return AIPromptRequest.isSameText(given: given, selection: selected.text) ? .matched : .unconfirmed
+        case .failure(.noFocus), .failure(.unsupported):
+            return .unreadable
+        case .failure:
+            return .unconfirmed
         }
     }
 
@@ -648,12 +732,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         trustNote = choice == .trusted ? Self.trustedNote : nil
     }
 
-    private var isOpen: Bool {
-        phase == .waiting || phase == .streaming
-    }
-
     private func apply(_ event: AIStreamEvent) {
-        guard isOpen else { return }
+        guard isBusy else { return }
         switch event {
         case .text(let text):
             phase = .streaming
@@ -676,7 +756,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
 
     /// Does nothing once the stream has ended.
     private func fail(_ error: AIError) {
-        guard isOpen else { return }
+        guard isBusy else { return }
         show(.failed(error.userMessage))
         if error == .invalidKey {
             needsAPIKey = true
@@ -685,7 +765,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     }
 
     private func stop() {
-        guard isOpen else { return }
+        guard isBusy else { return }
         cancelStream()
         show(.stopped)
     }
@@ -700,7 +780,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
 
     /// Whether Return copies. Every reason has its own sentence in `caption`.
     private var copiesFirst: Bool {
-        target == nil || pasteProblem != nil || pasteSettings.copyInstead || preview?.editability == .readOnly
+        target == nil || pasteProblem != nil || pasteSettings.copyInstead || isUnconfirmed
+            || preview?.editability == .readOnly
     }
 
     private var doneActions: [ResultAction] {
@@ -711,7 +792,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         if pasteProblem != nil {
             title = "Paste to \(target.name) Anyway"
         } else {
-            title = preview?.source == .selection
+            title = replacesSelection
                 ? "Replace Selection in \(target.name)" : "Paste to \(target.name)"
         }
         let paste = ResultAction(
@@ -722,8 +803,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         return copiesFirst ? [copy, paste] : [paste, copy]
     }
 
-    /// `checked` pastes only when the app is still in front with the same text selected. Without
-    /// Accessibility it opens the paste prompt.
+    /// `checked` pastes only when the app is still in front with the same text selected, or, for given text,
+    /// when the app shared no selection either time. Without Accessibility it opens the paste prompt.
     private func paste(checked: Bool) {
         guard phase == .done, checked == (pasteProblem == nil), let target else { return }
         guard permission.isGranted else { return askForAccess() }
@@ -741,11 +822,22 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         guard frontApps.current?.pid == target.pid else {
             return "\(target.name) is no longer in front, so nothing was pasted."
         }
-        guard let preview, preview.source == .selection else { return nil }
-        guard case .success(let selected) = reader.selection(in: target), selected.text == preview.text else {
-            return "The selection in \(target.name) changed, so nothing was pasted."
+        guard let preview else { return nil }
+        switch preview.source {
+        case .clipboard:
+            return nil
+        case .selection:
+            guard case .success(let selected) = reader.selection(in: target), selected.text == preview.text else {
+                return "The selection in \(target.name) changed, so nothing was pasted."
+            }
+            return nil
+        case .given:
+            switch Self.check(preview.text, against: reader.selection(in: target)) {
+            case .matched: return nil
+            case .unreadable where givenCheck == .unreadable: return nil
+            default: return "\(Self.unconfirmed(in: target.name)), so nothing was pasted."
+            }
         }
-        return nil
     }
 
     /// Records a copy that is still pending, then puts `output` on the clipboard as Cut and Run's own write.

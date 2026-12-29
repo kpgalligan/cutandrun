@@ -15,6 +15,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pasteSequencer: PasteSequencer?
     private var snippetExpander: SnippetExpander?
     private var scriptRuns: ScriptRunCenter?
+    private var promptService: AIPromptServiceProvider?
     private let updater: (any AppUpdating)?
 
     /// `updater` is nil in builds that do not update themselves.
@@ -283,6 +284,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .aiPromptRun:
                 return AIPromptRunModel.make(
                     query: query,
+                    // The list with the text is still on top here.
+                    given: weakModel?.handoffOnTop,
                     store: promptStore,
                     reader: selectionReader,
                     clipboard: clipboard,
@@ -311,6 +314,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let panelController = PanelController(model: model)
         self.model = model
         self.panelController = panelController
+
+        // The other app waits for the call to return, so the panel opens after it.
+        let promptService = AIPromptServiceProvider(frontApps: frontApps) { [weak panelController] handoff in
+            Task { @MainActor in panelController?.showPrompts(given: handoff) }
+        }
+        self.promptService = promptService
+        NSApp.servicesProvider = promptService
+        // Lists the item of a copy that was just installed or updated without a logout.
+        NSUpdateDynamicServices()
 
         installMainMenu()
         installStatusItem()

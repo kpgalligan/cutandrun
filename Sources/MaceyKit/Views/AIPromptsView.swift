@@ -1,7 +1,7 @@
 import MaceyCore
 import SwiftUI
 
-/// Body of the AI Prompts screen: the notice row, then the prompts.
+/// Body of the AI Prompts screen: the given text's row, the notice row, then the prompts.
 struct AIPromptsView: View {
     let model: LauncherModel
     let screen: AIPromptsScreenModel
@@ -9,6 +9,9 @@ struct AIPromptsView: View {
     var body: some View {
         let results = screen.results
         VStack(spacing: 0) {
+            if let givenLine = screen.givenLine {
+                AIPromptNotice(text: givenLine, symbol: "text.quote", lineLimit: 2)
+            }
             if let notice = screen.notice {
                 AIPromptNotice(text: notice)
             }
@@ -42,16 +45,18 @@ struct AIPromptsView: View {
     }
 }
 
-/// One line that says why something is off or did not work.
+/// A row that says why something is off or did not work, or what the given text is.
 struct AIPromptNotice: View {
     let text: String
+    var symbol = "exclamationmark.circle"
+    var lineLimit = 1
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "exclamationmark.circle")
+            Image(systemName: symbol)
                 .font(.system(size: 12))
             Text(text)
-                .lineLimit(1)
+                .lineLimit(lineLimit)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
         }

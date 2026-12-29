@@ -483,6 +483,21 @@ public final class LauncherModel {
         stack.contains { ($0 as? AIPromptRunModel)?.promptID == id }
     }
 
+    /// The text the AI Prompts list was given, nil while another screen is on top.
+    var handoffOnTop: AIPromptHandoff? {
+        (top as? AIPromptsScreenModel)?.given
+    }
+
+    /// Resets to a new AI Prompts list on `handoff`; nil stands for a menu item that came with no text. Returns
+    /// false, changing nothing, while a prompt's request runs.
+    @discardableResult
+    func prepareForShow(given handoff: AIPromptHandoff?) -> Bool {
+        guard !stack.contains(where: { ($0 as? AIPromptRunModel)?.isBusy == true }) else { return false }
+        prepareForShow(opening: .aiPrompts)
+        (top as? AIPromptsScreenModel)?.take(handoff)
+        return true
+    }
+
     /// Resets to an empty root, then pushes `screen` with `query` when given.
     public func prepareForShow(opening screen: ScreenID? = nil, query: String = "") {
         preview = nil

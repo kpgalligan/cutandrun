@@ -234,4 +234,28 @@ public enum AIPromptRequest {
         result.unicodeScalars.append(contentsOf: trailing)
         return result
     }
+
+    /// `text` without what two routes to the same text change: U+FFFC is removed, every line break is LF,
+    /// every space separator is U+0020 and the ends are trimmed. Only for `isSameText`; never sent, shown or pasted.
+    public static func comparisonForm(_ text: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        var afterReturn = false
+        for scalar in text.unicodeScalars where scalar != "\u{FFFC}" {
+            // CRLF is one break, which its CR already made.
+            if !(afterReturn && scalar == "\n") {
+                switch scalar {
+                case "\u{0B}", "\u{0C}", "\r", "\u{85}", "\u{2028}", "\u{2029}": scalars.append("\n")
+                case _ where scalar.properties.generalCategory == .spaceSeparator: scalars.append(" ")
+                default: scalars.append(scalar)
+                }
+            }
+            afterReturn = scalar == "\r"
+        }
+        return String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether text a menu item handed over is still what is selected.
+    public static func isSameText(given: String, selection: String) -> Bool {
+        comparisonForm(given) == comparisonForm(selection)
+    }
 }

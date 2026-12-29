@@ -97,10 +97,10 @@ public final class AIPromptStore {
         )
     }
 
-    static func runAction(_ prompt: AIPrompt) -> ResultAction {
+    static func runAction(_ prompt: AIPrompt, onGivenText: Bool = false) -> ResultAction {
         ResultAction(
             id: AIPromptCommand.run,
-            title: "Run on Selected Text",
+            title: onGivenText ? "Run on Text from the Menu" : "Run on Selected Text",
             effect: .pushScreen(.aiPromptRun, query: prompt.id.uuidString)
         )
     }

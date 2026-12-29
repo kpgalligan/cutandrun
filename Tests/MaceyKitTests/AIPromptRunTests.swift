@@ -41,6 +41,11 @@ struct AIPromptRunTests {
         }
     }
 
+    /// What the menu item handed over, nil for a run on the selection.
+    final class Given {
+        var handoff: AIPromptHandoff?
+    }
+
     /// The order of what a paste or copy does.
     final class Log {
         var events: [String] = []
@@ -56,6 +61,7 @@ struct AIPromptRunTests {
     private let prompt = AIPromptLibrary.builtIns[0]
     private let clock = Clock()
     private let active = Active()
+    private let given = Given()
     private let log = Log()
     private let reader = FakeSelectionReader(.success(SelectedText(text: "helo wrld", editability: .editable)))
     private let clipboard = FakeClipboard()
@@ -82,7 +88,7 @@ struct AIPromptRunTests {
         let store = AIPromptStore(fileURL: storeFolder.appendingPathComponent("prompts.json"))
         store.setTrust(.review, for: prompt.id)
         self.store = store
-        let active = self.active
+        let (active, given) = (self.active, self.given)
         let (clock, log, reader, clipboard, frontApps) = (self.clock, self.log, self.reader, self.clipboard, self.frontApps)
         let (permission, paster, ai, keys) = (self.permission, self.paster, self.ai, self.keys)
         let (defaults, pasteSettings) = (self.defaults, self.pasteSettings)
@@ -91,7 +97,7 @@ struct AIPromptRunTests {
             switch screen {
             case .aiPromptRun:
                 return AIPromptRunModel.make(
-                    query: query, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
+                    query: query, given: given.handoff, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
                     permission: permission, paster: paster, pasteSettings: pasteSettings, service: ai, keys: keys,
                     appIsActive: { active.read() }, defaults: defaults, now: { clock.now },
                     capture: { log.events.append("capture \(clipboard.writes.count)") },
@@ -99,6 +105,8 @@ struct AIPromptRunTests {
                     askForAccess: { launcher?.push(.pasteAccess, query: "") },
                     onClose: { launcher?.pop() }
                 )
+            case .aiPrompts:
+                return AIPromptsScreenModel(query: query, store: store)
             case .pasteAccess:
                 return PasteAccessScreenModel.make(
                     source: launcher?.top, permission: permission, settings: pasteSettings
@@ -462,6 +470,10 @@ struct AIPromptRunTests {
         #expect(
             message(.tooLong(count: 12_001, source: .clipboard)) == "The copied text is 12,001 characters. Cut and Run "
                 + "sends at most 12,000 and never cuts text for you. Copy less and run the prompt again."
+        )
+        #expect(
+            message(.tooLong(count: 12_001, source: .given)) == "The text from the menu is 12,001 characters. Cut and "
+                + "Run sends at most 12,000 and never cuts text for you. Select less and choose the menu item again."
         )
         #expect(
             message(.clipboardEmpty) == "The clipboard holds no text that Cut and Run may read. Copy the text with "
@@ -1068,6 +1080,281 @@ struct AIPromptRunTests {
         await waitUntil { run.phase == .done }
         model.performPrimary()
         #expect(paster.pasted == [safari])
+    }
+
+    // MARK: Text from the menu
+
+    private static let unconfirmed = "Cut and Run could not confirm that the text from the menu is still selected in Safari"
+
+    private func give(_ text: String = "helo wrld", target: FrontApp? = safari) throws {
+        let handoff = try #require(AIPromptHandoff(text: text, target: target))
+        given.handoff = handoff
+    }
+
+    /// Runs the trusted prompt on the given text to the end of the answer "Answer", and lets the hold pass.
+    private func finishGiven() async throws -> AIPromptRunModel {
+        trust(.trusted)
+        let run = try open()
+        #expect(run.phase == .waiting && run.preview?.source == .given)
+        await run.streamTask?.value
+        #expect(run.phase == .done)
+        pass()
+        return run
+    }
+
+    @Test func givenTextIsSentAsItCame() async throws {
+        let text = " one\u{A0}two\r\nthree \n"
+        try give(text)
+        reader.select("one two\nthree")
+        frontApps.current = Self.notes
+        active.isActive = true
+        trust(.trusted)
+        let run = try open()
+        #expect(run.phase == .waiting && run.target == safari && reader.reads == [safari])
+        #expect(run.preview?.text == text && ai.requests == [AIPromptRequest.make(
+            prompt: prompt, text: text, model: AIModelCatalog.model(id: AIModelCatalog.defaultID)
+        )])
+        #expect(ai.requests.first?.messages.first?.text.contains(text) == true)
+        #expect(run.sentLine?.hasSuffix("): 16 characters from the menu, starting “one two three”.") == true)
+        #expect(run.reviewNote == nil && active.reads == 0 && clipboard.reads == 0)
+    }
+
+    @Test func givenTextNeedsNoAccessibilityToBeSent() async throws {
+        permission.isGranted = false
+        try give()
+        let run = try await finishGiven()
+        #expect(ai.requests.count == 1 && reader.reads.isEmpty && run.givenCheck == .unreadable)
+        #expect(titles(run) == ["Paste to Safari", "Copy Answer"])
+        #expect(run.caption == "Pasting into Safari needs the Accessibility permission. Return shows how to allow it. "
+            + "\(Self.plain) \(Self.always)")
+        model.performPrimary()
+        #expect(model.top is PasteAccessScreenModel && paster.pasted.isEmpty && clipboard.writes.isEmpty)
+    }
+
+    @Test(arguments: [AIPromptTrust.review, .notAsked])
+    func givenTextIsReviewedForAPromptThatIsNotTrusted(_ choice: AIPromptTrust) throws {
+        trust(choice)
+        active.isActive = true
+        try give()
+        let run = try open()
+        #expect(run.phase == .review && run.preview?.source == .given && ai.requests.isEmpty)
+        #expect(run.reviewNote == nil && active.reads == 0)
+        #expect(ids(run).first == (choice == .notAsked ? "send-trust" : "send"))
+        expectHeldSend(run)
+        let request = try #require(run.preview?.request)
+        #expect(run.sentLine == nil && ai.requests == [request])
+    }
+
+    @Test func givenTextWithoutAKeyIsReviewed() throws {
+        trust(.trusted)
+        keys.key = nil
+        try give()
+        let run = try open()
+        #expect(run.phase == .review && run.needsAPIKey && run.reviewNote == nil && ai.requests.isEmpty)
+        #expect(run.saveAPIKey("new"))
+        pass()
+        run.perform(command: "model:claude-haiku-5-5")
+        #expect(run.preview?.source == .given && run.givenCheck == .matched)
+    }
+
+    @Test func givenTextThatIsTooLongIsRefused() throws {
+        trust(.trusted)
+        try give(String(repeating: "a", count: AIPromptRequest.textLimit + 1))
+        clipboard.next = .text("copied")
+        let run = try open()
+        #expect(run.phase == .blocked(.tooLong(count: 12_001, source: .given)) && run.preview == nil)
+        #expect(run.options.compactMap(\.actions.first?.id) == ["use-clipboard", "cancel"])
+        #expect(copiedSubtitle == "Review first: “copied” · 6 characters")
+        #expect(ai.requests.isEmpty && reader.reads.isEmpty)
+        pass()
+        model.performPrimary()
+        #expect(run.phase == .review && run.preview?.source == .clipboard && ai.requests.isEmpty)
+        model.pop()
+        try give(String(repeating: "a", count: AIPromptRequest.textLimit))
+        #expect(try open().phase == .waiting)
+    }
+
+    @Test func givenTextWithoutATargetIsOnlyCopied() async throws {
+        try give(target: nil)
+        let run = try await finishGiven()
+        #expect(run.target == nil && run.givenCheck == nil && reader.reads.isEmpty)
+        #expect(titles(run) == ["Copy Answer"] && run.alternateAction == nil)
+        #expect(run.caption == "Return copies the answer; there is no app to paste into. \(Self.always)")
+        model.performPrimary()
+        #expect(clipboard.writes == [.text("Answer")] && paster.pasted.isEmpty && dismissals == 1)
+    }
+
+    @Test func aHarmlessDifferenceStillMatches() async throws {
+        try give("\n one two\nthree ")
+        reader.select("one\u{A0}two\r\n\u{FFFC}three")
+        let run = try await finishGiven()
+        #expect(run.givenCheck == .matched)
+        // The white space around the answer is that of the given text.
+        #expect(run.output == "\n Answer ")
+        #expect(titles(run) == ["Replace Selection in Safari", "Copy Answer"])
+        #expect(
+            run.caption == "Return replaces the selection in Safari; Cmd Z there brings the original back. "
+                + "\(Self.plain) \(Self.always)"
+        )
+        model.performPrimary()
+        #expect(paster.pasted == [safari] && clipboard.writes == [.text("\n Answer ")] && reader.reads.count == 2)
+    }
+
+    @Test func aNearMissIsNotConfirmed() async throws {
+        try give("one two")
+        reader.select("one  two", .readOnly)
+        let run = try await finishGiven()
+        #expect(run.givenCheck == .unconfirmed && run.preview?.editability == .unknown)
+        #expect(titles(run) == ["Copy Answer", "Paste to Safari"])
+        #expect(run.caption == "\(Self.unconfirmed), so Return copies the answer. \(Self.always)")
+        model.performAlternate()
+        #expect(run.pasteProblem == "\(Self.unconfirmed), so nothing was pasted.")
+        #expect(paster.pasted.isEmpty && clipboard.writes.isEmpty)
+        #expect(titles(run) == ["Copy Answer", "Paste to Safari Anyway"])
+    }
+
+    @Test func anAppThatSharesNothingIsPastedIntoWithAWarning() async throws {
+        try give()
+        reader.result = .failure(.unsupported)
+        let run = try await finishGiven()
+        #expect(run.givenCheck == .unreadable && titles(run) == ["Paste to Safari", "Copy Answer"])
+        #expect(
+            run.caption == "Cut and Run cannot read the selection in Safari, so it cannot check that your text is "
+                + "still selected there. Return pastes the answer into Safari, over whatever is selected. "
+                + "\(Self.plain) \(Self.always)"
+        )
+        model.performPrimary()
+        #expect(paster.pasted == [safari] && clipboard.writes == [.text("Answer")])
+    }
+
+    @Test func aReadOnlyMatchCopiesFirst() async throws {
+        try give()
+        reader.select("helo wrld", .readOnly)
+        let run = try await finishGiven()
+        #expect(run.preview?.editability == .readOnly)
+        #expect(titles(run) == ["Copy Answer", "Replace Selection in Safari"])
+        #expect(run.caption?.hasPrefix("The selected text may not be editable in Safari, so Return copies") == true)
+    }
+
+    @Test func copyInsteadComesBeforeTheChecks() async throws {
+        pasteSettings.copyInstead = true
+        try give()
+        reader.select("other")
+        let run = try await finishGiven()
+        #expect(titles(run) == ["Copy Answer", "Paste to Safari"])
+        #expect(run.caption == "Return copies the answer, as set in Settings. \(Self.always)")
+    }
+
+    private static let same = Result<SelectedText, SelectionReadFailure>.success(
+        SelectedText(text: "helo wrld", editability: .editable)
+    )
+    private static let other = Result<SelectedText, SelectionReadFailure>.success(
+        SelectedText(text: "other", editability: .editable)
+    )
+    private static let failures: [Result<SelectedText, SelectionReadFailure>] = [
+        .failure(.noFocus), .failure(.unsupported), .failure(.empty), .failure(.noAnswer), .failure(.secureField),
+    ]
+
+    @Test func theCheckComesFromTheFirstRead() throws {
+        try give()
+        let checks: [AIPromptGivenCheck] = [
+            .matched, .unconfirmed, .unreadable, .unreadable, .unconfirmed, .unconfirmed, .unconfirmed,
+        ]
+        for (result, check) in zip([Self.same, Self.other] + Self.failures, checks) {
+            reader.result = result
+            #expect(try open().givenCheck == check)
+            model.pop()
+        }
+    }
+
+    @Test func givenTextIsPastedOnlyWhenItMatchesOrNothingCanBeRead() async throws {
+        try give()
+        let firstReads: [(Result<SelectedText, SelectionReadFailure>, AIPromptGivenCheck)] = [
+            (Self.same, .matched), (.failure(.noFocus), .unreadable), (Self.other, .unconfirmed),
+        ]
+        for (first, check) in firstReads {
+            for second in [Self.same, Self.other] + Self.failures {
+                reader.result = first
+                let run = try await finishGiven()
+                #expect(run.givenCheck == check)
+                let (pastes, reads) = (paster.pasted.count, reader.reads.count)
+                reader.result = second
+                run.perform(command: AIPromptCommand.paste)
+                let unreadable = second == .failure(.noFocus) || second == .failure(.unsupported)
+                let allowed = second == Self.same || check == .unreadable && unreadable
+                #expect(reader.reads.count == reads + 1)
+                #expect(paster.pasted.count == pastes + (allowed ? 1 : 0), "\(check) then \(second)")
+                if !allowed {
+                    #expect(run.pasteProblem == "\(Self.unconfirmed), so nothing was pasted.")
+                    #expect(titles(run) == ["Copy Answer", "Paste to Safari Anyway"])
+                    #expect(run.caption?.hasPrefix(
+                        "\(Self.unconfirmed), so nothing was pasted. Return copies the answer. "
+                    ) == true)
+                    pass()
+                    model.performAlternate()
+                    #expect(paster.pasted.count == pastes + 1 && reader.reads.count == reads + 1)
+                }
+                model.pop()
+            }
+        }
+    }
+
+    @Test func givenTextIsNotPastedWithAnotherAppInFront() async throws {
+        try give()
+        reader.result = .failure(.noFocus)
+        let run = try await finishGiven()
+        frontApps.current = Self.notes
+        model.performPrimary()
+        #expect(run.pasteProblem == "Safari is no longer in front, so nothing was pasted.")
+        #expect(paster.pasted.isEmpty && reader.reads.count == 1)
+    }
+
+    @Test func teardownDropsTheGivenText() throws {
+        try give()
+        let run = try open()
+        #expect(run.preview != nil)
+        model.panelDidHide()
+        #expect(run.preview == nil)
+    }
+
+    @Test func aPlainSelectionIsStillComparedExactly() async throws {
+        reader.select("one two")
+        let run = try await finish()
+        #expect(run.givenCheck == nil && run.preview?.source == .selection)
+        pass()
+        reader.select("one\u{A0}two")
+        model.performPrimary()
+        #expect(run.pasteProblem == "The selection in Safari changed, so nothing was pasted." && paster.pasted.isEmpty)
+    }
+
+    // MARK: A call while the panel shows a run
+
+    @Test(arguments: [false, true])
+    func aCallIsIgnoredWhileTheRequestRuns(streaming: Bool) async throws {
+        let handoff = try #require(AIPromptHandoff(text: "new", target: safari))
+        trust(.trusted)
+        ai.enqueue(streaming ? [.text("Hel")] : [], hold: true)
+        let run = try open()
+        if streaming { await waitUntil { run.phase == .streaming } }
+        #expect(run.phase == (streaming ? .streaming : .waiting) && run.isBusy)
+        for call in [handoff, nil] {
+            #expect(!model.prepareForShow(given: call))
+            #expect(model.top === run && model.stack.count == 2 && run.preview?.text == "helo wrld")
+        }
+        #expect(!ai.heldTerminated && run.answer == (streaming ? "Hel" : ""))
+        ai.finishHeld(with: [.text("lo"), .finished(.endTurn)])
+        await waitUntil { run.phase == .done }
+        #expect(!run.isBusy && model.prepareForShow(given: handoff) && model.handoffOnTop == handoff)
+    }
+
+    @Test(arguments: [false, true])
+    func aCallReplacesARunThatIsNotBusy(done: Bool) async throws {
+        let handoff = try #require(AIPromptHandoff(text: "new", target: Self.notes))
+        let run = try await (done ? finish() : open())
+        #expect(run.phase == (done ? .done : .review) && !run.isBusy)
+        #expect(model.prepareForShow(given: handoff))
+        #expect(model.stack.count == 2 && model.topScreenID == .aiPrompts && model.handoffOnTop == handoff)
+        #expect(run.preview == nil && run.answer.isEmpty)
     }
 
     // MARK: Prompt hotkey

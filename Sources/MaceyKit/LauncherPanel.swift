@@ -101,7 +101,17 @@ public final class PanelController {
     /// Shows the panel on the root, or on `screen` with `query`; also moves an already visible panel there.
     public func show(screen: ScreenID? = nil, query: String = "") {
         model.prepareForShow(opening: screen, query: query)
+        present()
+    }
 
+    /// Shows the AI Prompts list on the text of a menu item, nil when it came with none. Does nothing while a
+    /// prompt's request runs.
+    func showPrompts(given handoff: AIPromptHandoff?) {
+        guard model.prepareForShow(given: handoff) else { return }
+        present()
+    }
+
+    private func present() {
         let mouse = NSEvent.mouseLocation
         let display = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         if let visible = display?.visibleFrame {

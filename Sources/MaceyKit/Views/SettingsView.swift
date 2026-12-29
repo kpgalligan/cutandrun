@@ -501,6 +501,13 @@ struct SettingsView: View {
                 caption(notice)
             }
             caption("A new prompt asks on its first run. Trust sends the selected text to Anthropic as soon as you run the prompt, without showing it first. The answer is always shown before it replaces anything.")
+            caption(
+                "To run a prompt from another app, select text there, right-click it and choose "
+                    + "\(AIPromptServiceProvider.menuTitle), which may be under Services. It is also in that app's menu "
+                    + "under Services. If it is missing, turn it on in System Settings > Keyboard > Keyboard "
+                    + "Shortcuts > Services, under Text. Some apps show no Services for their text."
+            )
+            Button("Open Keyboard Settings") { model.openKeyboardSettings() }
         }
     }
 

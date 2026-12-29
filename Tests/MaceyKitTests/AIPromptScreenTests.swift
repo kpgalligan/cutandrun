@@ -13,6 +13,12 @@ struct AIPromptScreenTests {
     private let usage: UsageStore
     private let model: LauncherModel
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let runs = Runs()
+
+    /// What `handoffOnTop` was when each run screen was made.
+    private final class Runs {
+        var given: [AIPromptHandoff?] = []
+    }
 
     init() throws {
         fixture = try Fixture(apps: [])
@@ -27,6 +33,7 @@ struct AIPromptScreenTests {
         )
         let store = self.store
         let now = self.now
+        let runs = self.runs
         weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: StubPerformer(), usage: usage) { screen, query in
             switch screen {
@@ -38,6 +45,7 @@ struct AIPromptScreenTests {
                     if let savedID { (launcher?.top as? AIPromptsScreenModel)?.select(id: savedID) }
                 }
             case .aiPromptRun:
+                runs.given.append(launcher?.handoffOnTop)
                 return FileSearchScreenModel(query: query, files: StubFiles())
             default:
                 return nil
@@ -122,6 +130,9 @@ struct AIPromptScreenTests {
         try Data("{".utf8).write(to: file)
         let readOnly = AIPromptsScreenModel(query: "", store: AIPromptStore(fileURL: file))
         #expect(readOnly.notice == AIPromptsScreenModel.readOnlyNotice)
+        // That prompts run on the selection matters more than that nothing can be changed.
+        readOnly.take(nil)
+        #expect(readOnly.notice == AIPromptsScreenModel.noTextNotice)
         #expect(readOnly.results.count == 3)
 
         // `store` opened before the file was there. Its folder is now a file, so a write fails.
@@ -165,6 +176,104 @@ struct AIPromptScreenTests {
         #expect(model.top === list)
         let saved = try #require(AIPromptStore(fileURL: file).library.prompt(id: id))
         #expect(saved.instruction == "Changed" && saved.trust == trust)
+    }
+
+    // MARK: Text from the menu
+
+    private static let notes = FrontApp(name: "Notes", bundleID: "com.apple.Notes", pid: 43)
+
+    private func handoff(_ text: String = "helo wrld", target: FrontApp? = notes) throws -> AIPromptHandoff {
+        try #require(AIPromptHandoff(text: text, target: target))
+    }
+
+    /// Opens the list as a call of the menu item does.
+    private func given(_ handoff: AIPromptHandoff?) throws -> AIPromptsScreenModel {
+        #expect(model.prepareForShow(given: handoff))
+        #expect(model.topScreenID == .aiPrompts && model.stack.count == 2)
+        return try #require(model.top as? AIPromptsScreenModel)
+    }
+
+    @Test func theListSaysWhatTheGivenTextIs() throws {
+        let long = " It was a bright cold day in April,\nand the clocks were striking thirteen."
+        let list = try given(handoff(long))
+        #expect(list.given?.text == long && model.handoffOnTop == list.given && list.notice == nil)
+        #expect(
+            list.givenLine == "Text from the menu: 74 characters, starting “It was a bright cold day in April, "
+                + "and t…”. The answer goes to Notes."
+        )
+        list.take(try handoff("x", target: nil))
+        #expect(
+            list.givenLine == "Text from the menu: 1 character, starting “x”. There is no app to paste into, so the "
+                + "answer is copied."
+        )
+    }
+
+    @Test func givenTextChangesOnlyTheFirstActionsTitle() throws {
+        let list = try list()
+        let before = list.results.map(\.actions)
+        #expect(list.given == nil && list.givenLine == nil && model.handoffOnTop == nil)
+        list.take(try handoff())
+        let after = list.results.map(\.actions)
+        #expect(after.compactMap(\.first?.title) == Array(repeating: "Run on Text from the Menu", count: 3))
+        #expect(after.map { $0.first?.id } == before.map { $0.first?.id })
+        #expect(after.map { $0.first?.effect } == before.map { $0.first?.effect })
+        #expect(after.map { Array($0.dropFirst()) } == before.map { Array($0.dropFirst()) })
+        #expect(store.rootResults.allSatisfy { $0.actions.first?.title == "Run on Selected Text" })
+    }
+
+    @Test func onlyARunFromTheListGetsTheText() throws {
+        let handoff = try handoff()
+        let list = try given(handoff)
+        model.performPrimary()
+        #expect(model.topScreenID == .aiPromptRun && model.handoffOnTop == nil)
+        model.pop()
+        #expect(model.top === list && list.given == handoff)
+        model.pop()
+        model.push(.aiPromptRun, query: AIPromptLibrary.builtIns[0].id.uuidString)
+        #expect(runs.given == [handoff, nil])
+    }
+
+    @Test func newAndEditKeepTheText() throws {
+        let handoff = try handoff()
+        let list = try given(handoff)
+        #expect(model.performShortcut("n"))
+        #expect(model.handoffOnTop == nil)
+        model.escape()
+        #expect(model.top === list && model.handoffOnTop == handoff)
+        #expect(model.performShortcut("e"))
+        try editor().instruction = "Changed"
+        #expect(model.performShortcut("s"))
+        #expect(model.top === list && model.handoffOnTop == handoff)
+    }
+
+    @Test func leavingTheListDropsTheText() throws {
+        var list = try given(handoff())
+        model.escape()
+        #expect(model.stack.count == 1 && list.given == nil)
+        list = try given(handoff())
+        model.panelDidHide()
+        #expect(list.given == nil)
+        #expect(try self.list().given == nil)
+    }
+
+    @Test func aCallWithoutTextSaysSo() throws {
+        let list = try given(nil)
+        #expect(list.given == nil && list.givenLine == nil && list.notice == AIPromptsScreenModel.noTextNotice)
+        #expect(list.selectedResult?.actions.first?.title == "Run on Selected Text")
+        list.take(try handoff())
+        #expect(list.given != nil && list.notice == nil)
+        list.take(nil)
+        #expect(
+            list.given == nil && list.notice
+                == "The menu item came with no text, so prompts run on the text selected in the front app."
+        )
+    }
+
+    @Test func aSecondCallReplacesTheText() throws {
+        let first = try given(handoff("first"))
+        model.push(.aiPromptEditor, query: "")
+        let second = try given(handoff("second"))
+        #expect(first !== second && first.given == nil && second.given?.text == "second")
     }
 
     // MARK: Editor

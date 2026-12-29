@@ -25,7 +25,7 @@ Clipboard history has been the focus so far.
 - **Calculator:** arithmetic, percentages, and unit and time zone conversions as you type.
 - **Script commands:** run your own shell scripts, including ones with Raycast metadata.
 - **Ask AI:** ask Claude a question and follow up in the same panel, using your own Anthropic API key.
-- **AI prompts:** select text in another app and run a saved prompt on it, such as Fix Spelling and Grammar. The first run shows the whole request and asks whether to trust the prompt: a trusted prompt sends the selected text at once, any other shows the request every time. You always see the answer before it replaces the selection or is copied. Give a prompt its own hotkey, edit the built-in prompts or add your own.
+- **AI prompts:** select text in another app and run a saved prompt on it, such as Fix Spelling and Grammar. The first run shows the whole request and asks whether to trust the prompt: a trusted prompt sends the selected text at once, any other shows the request every time. You always see the answer before it replaces the selection or is copied. You can also right-click selected text in another app and choose AI Prompts in Cut and Run…, which may be under Services. If it is missing, turn it on in System Settings > Keyboard > Keyboard Shortcuts > Services, under Text. Some apps do not show it. Give a prompt its own hotkey, edit the built-in prompts or add your own.
 
 Clipboard history, snippet keyword expansion and the default window hotkeys are off until you turn them on in Settings.
 

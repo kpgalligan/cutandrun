@@ -142,6 +142,8 @@ struct AIPromptRunView: View {
             return "\(screen.target?.name ?? "App"), selected text, \(size)"
         case .clipboard:
             return "Copied text, \(size)"
+        case .given:
+            return "Text from the menu, \(size)"
         }
     }
 
