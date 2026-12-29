@@ -8,7 +8,7 @@ Published copies of Cut and Run update themselves through [Sparkle](https://spar
 git push origin main:publish
 ```
 
-The first push creates the `publish` branch. Every push to it runs `.github/workflows/publish.yml`, which runs the tests, builds the Distribution configuration, signs it with Developer ID, notarizes it, signs the update and creates the GitHub release. Expect about 4 minutes for the tests and 10 for the archive, plus Apple's notarization. Those times are predictions until the first run.
+The first push creates the `publish` branch. Every push to it runs `.github/workflows/publish.yml`, which runs the tests, builds the Distribution configuration, signs it with Developer ID, notarizes it, signs the update and creates the GitHub release. Without the caches a run takes 17 to 22 minutes: about 5.5 for the tests, 14 for the archive and 1.5 for the rest. See [Build caches](#build-caches).
 
 If a run fails, re-run it from GitHub. It keeps its version and replaces the files of a release it had already made.
 
@@ -93,13 +93,38 @@ Measured from a clean build, ad-hoc signed and universal, on an M2 Max with 96 G
 | Archive with the arguments, 3 jobs | 350 s | 2.9 GB | 1.6 GB | 4.6 GB, plus 0.4 GB for the archive |
 | Compiling the tests, 3 jobs | 131 s | 1.7 GB | 0.9 GB | 2.1 GB |
 
-A run should write about 7.2 GB of the runner's 14 GB.
+That is about 7.2 GB of the runner's 14 GB, before the compile cache ([Build caches](#build-caches)).
 
 If a later Slaude outgrows the runner, try these in order:
 
 1. `-jobs 1` in place of `-jobs 3`. Expect about a third of the speed. Not measured.
 2. `runs-on: macos-26-intel`, which has 14 GB. Not tried.
 3. `ARCHS=arm64`, which drops Intel Macs. That is the owner's decision.
+
+## Build caches
+
+Most of a run without caches goes to compiling Slaude, which rarely changes: about 13 of the 21 minutes of run 6. It is compiled three times, for the tests and for each architecture of the archive. The workflow keeps two caches between runs:
+
+| Cache | Holds | A new one is made when |
+|---|---|---|
+| `test-build-…` | SwiftPM's `.build` | Xcode or `Package.swift` changes |
+| `compile-cache-…` | Xcode's compile cache, `build/CompilationCache.noindex` | Xcode, `Package.swift`, `project.yml` or `publish.yml` changes |
+
+The app's own code is compiled for the tests in every run. In the archive, Xcode reuses a result only when every input of that compile is the same.
+
+- **A slow run now and then is normal.** GitHub deletes a cache nobody used for 7 days, so the first release after a quiet week takes the full time. So does the first one after a change in the table.
+- **A cache is never updated.** Anything that changes how Slaude is compiled must change the key, or every run after it compiles Slaude again.
+- **To start over**, delete the caches: `gh cache delete --all`. Nothing else depends on them.
+- The test cache is saved before the signing certificate is imported. The compile cache holds compiler output only.
+
+Measured on the same Mac with Xcode 26.6 (17F113), the runner's version, from a fresh checkout with only the cache restored:
+
+| Build | Without the cache | With it | Size of the cache, on disk and compressed |
+|---|---|---|---|
+| Tests, 6 jobs | 90 s | 27 s, nothing in Slaude compiled | 2.1 GB, 0.4 GB |
+| `MaceyKit` for both architectures, 3 jobs, no source changed | 332 s | 26 s, every compile reused | 2.6 GB, 0.4 GB |
+
+Filling the compile cache raises the peak memory of that second build from 2.7 GB to 3.2 GB. With both caches a run should write about 10 GB of the runner's 14 GB, and take about 9 minutes. Both are predictions until the second run with the caches.
 
 ## What is checked, and where
 

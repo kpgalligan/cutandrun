@@ -16,6 +16,14 @@
 # nothing without SWIFT_OPTIMIZATION_LEVEL. docs/releasing.md has the measurements
 # and the levers for a later Slaude that outgrows this runner.
 #
+# Caches: Slaude is most of the compile time and rarely changes, so what it compiles
+# to is kept between runs: SwiftPM's .build for the tests, and Xcode's compile cache for
+# the archive, which reuses a result only for exactly the same inputs. After a checkout this
+# project's own files are newer than .build, so the tests always compile them. Both keys
+# name the Xcode build and the files that decide how Slaude is compiled; a cache is never
+# updated, so whatever changes that must change its key. GitHub drops a cache nobody used
+# for 7 days, and the next run then takes the full time (docs/releasing.md).
+#
 # Version: "<VERSION file>.<run number>", build number = run number. The run
 # counter belongs to this file — renaming or recreating it restarts numbering,
 # so leave the name alone: the build number is what installed copies compare,
@@ -105,6 +113,15 @@ jobs:
           xcodebuild -version
           swift --version
           brew install xcodegen
+          # "26.6-17F113", for the cache keys.
+          echo "XCODE=$(xcodebuild -version | awk '{print $NF}' | paste -sd- -)" >> "$GITHUB_ENV"
+
+      - name: Restore the test build
+        id: test-build
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .build
+          key: test-build-${{ runner.arch }}-${{ env.XCODE }}-${{ hashFiles('Package.swift') }}
 
       # Before the certificate is imported, so no test runs beside signing material.
       - name: Test
@@ -112,6 +129,21 @@ jobs:
           python3 scripts/appcast.py --selftest
           python3 scripts/updater_check.py --selftest
           swift test
+
+      # Saved before the certificate is imported, so it cannot hold signing material.
+      - name: Save the test build
+        if: steps.test-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .build
+          key: ${{ steps.test-build.outputs.cache-primary-key }}
+
+      - name: Restore the compile cache
+        id: compile-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build/CompilationCache.noindex
+          key: compile-cache-${{ runner.arch }}-${{ env.XCODE }}-${{ hashFiles('Package.swift', 'project.yml', '.github/workflows/publish.yml') }}
 
       - name: Import signing certificate
         env:
@@ -141,6 +173,7 @@ jobs:
           # Distribution is the configuration that ships: Release plus the updater.
           # The last four arguments keep the build within the runner's memory (see the top).
           # Xcode, not the shell, expands the $( ) in the third.
+          # The two before them turn on the compile cache, in the folder restored above.
           # shellcheck disable=SC2016
           xcodebuild archive \
             -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Distribution \
@@ -153,10 +186,20 @@ jobs:
             OTHER_CODE_SIGN_FLAGS=--timestamp \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/build/CompilationCache.noindex" \
             -jobs 3 \
             SWIFT_OPTIMIZATION_LEVEL=-O \
             'SWIFT_COMPILATION_MODE=$(CR_SWIFT_MODE_$(TARGET_NAME):default=wholemodule)' \
             CR_SWIFT_MODE_Anthropic=singlefile
+
+      # Holds compiler output only; signing happens after compiling and is not cached.
+      - name: Save the compile cache
+        if: steps.compile-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build/CompilationCache.noindex
+          key: ${{ steps.compile-cache.outputs.cache-primary-key }}
 
       - name: Export
         run: |

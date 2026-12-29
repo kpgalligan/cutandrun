@@ -121,6 +121,7 @@ A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests
 - Debug and Release have no updater: the version is "0", the feed and key are empty, and `scripts/updater_check.py dist` checks that they do not load Sparkle.
 - `Package.resolved` is not tracked. The project shares it with `Package.swift`, so every `xcodebuild` adds Sparkle's pin and every `swift build` removes it. Both dependencies are pinned by `revision:`, so the file fixes nothing.
 - The Anthropic lever (`-jobs 3`, `SWIFT_OPTIMIZATION_LEVEL`, `SWIFT_COMPILATION_MODE` and `CR_SWIFT_MODE_Anthropic`) stays on the workflow's archive command. Compiled as a whole module, Slaude's `Anthropic` peaks at 20.2 GB for a universal build, and the runner has 7 GB. With the lever it is 2.9 GB.
+- The workflow caches SwiftPM's `.build` and Xcode's compile cache, because Slaude is most of the compile time. A saved cache is never updated, so whatever changes how Slaude is compiled must be part of its key. `docs/releasing.md` has the details.
 - Fixed in every shipped copy, so never change them: the repository name, the feed URL, the asset names `CutAndRun.dmg` and `appcast.xml`, the workflow file name `publish.yml` (its run number is the build number), the bundle ID and the Sparkle public key.
 - Never read or print a signing secret, including the Sparkle private key in the login Keychain. The team ID never goes in the repo; the workflow takes it from `secrets.APPLE_TEAM_ID`.
 
