@@ -8,7 +8,7 @@ Published copies of Cut and Run update themselves through [Sparkle](https://spar
 git push origin main:publish
 ```
 
-The first push creates the `publish` branch. Every push to it runs `.github/workflows/publish.yml`, which runs the tests, builds the Distribution configuration, signs it with Developer ID, notarizes it, signs the update and creates the GitHub release. Without the caches a run takes 17 to 22 minutes: about 5.5 for the tests, 14 for the archive and 1.5 for the rest. See [Build caches](#build-caches).
+The first push creates the `publish` branch. Every push to it runs `.github/workflows/publish.yml`, which runs the tests, builds the Distribution configuration, signs it with Developer ID, notarizes it, signs the update and creates the GitHub release. A run takes about 10 minutes with the build caches and 17 to 22 without. See [Build caches](#build-caches).
 
 If a run fails, re-run it from GitHub. It keeps its version and replaces the files of a release it had already made.
 
@@ -124,7 +124,18 @@ Measured on the same Mac with Xcode 26.6 (17F113), the runner's version, from a 
 | Tests, 6 jobs | 90 s | 27 s, nothing in Slaude compiled | 2.1 GB, 0.4 GB |
 | `MaceyKit` for both architectures, 3 jobs, no source changed | 332 s | 26 s, every compile reused | 2.6 GB, 0.4 GB |
 
-Filling the compile cache raises the peak memory of that second build from 2.7 GB to 3.2 GB. With both caches a run should write about 10 GB of the runner's 14 GB, and take about 9 minutes. Both are predictions until the second run with the caches.
+Filling the compile cache raises the peak memory of that second build from 2.7 GB to 3.2 GB. With both caches a run should write about 10 GB of the runner's 14 GB; that is an estimate.
+
+Measured on GitHub:
+
+| Step | Run 6, no caches | Run 9, filling them | Run 10, using them |
+|---|---|---|---|
+| Test | 342 s | 373 s | 200 s |
+| Archive | 818 s | 778 s | 263 s |
+| Restoring and saving the caches | – | 55 s | 37 s |
+| Whole run | 1,254 s | 1,315 s | 592 s |
+
+Run 10 changed the app's own code. Its archive reused 524 of 530 cacheable compiles. In its Test step the tests themselves ran for 43 s.
 
 ## What is checked, and where
 
