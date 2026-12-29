@@ -30,11 +30,13 @@ struct AIPromptStoreTests {
     private func expectReadOnly(_ store: AIPromptStore) {
         var changes = 0
         store.onChange = { _ in changes += 1 }
+        store.onRemove = { _ in changes += 1 }
         #expect(store.isReadOnly)
         #expect(store.library == AIPromptLibrary())
         #expect(!store.save(prompt("New")))
         #expect(!store.remove(id: AIPromptLibrary.builtIns[0].id))
         #expect(!store.restoreBuiltIns())
+        #expect(!store.setTrust(.trusted, for: AIPromptLibrary.builtIns[0].id))
         #expect(store.library == AIPromptLibrary())
         #expect(changes == 0)
     }
@@ -79,7 +81,37 @@ struct AIPromptStoreTests {
 
         let row = store.rootResults[0]
         #expect(row.id == "prompt:\(added.id.uuidString)" && row.title == "Alpha" && row.kind == .command)
-        #expect(row.actions.map(\.effect) == [.pushScreen(.aiPromptRun, query: added.id.uuidString)])
+        #expect(row.actions.map(\.id) == ["run", "set-hotkey"])
+        #expect(row.actions.map(\.effect) == [
+            .pushScreen(.aiPromptRun, query: added.id.uuidString), .configureHotKey(row.id),
+        ])
+        #expect(store.hotKeyActions.map(\.id) == store.rootResults.map(\.id))
+        #expect(store.hotKeyActions.map(\.title) == store.rootResults.map(\.title))
+    }
+
+    @Test func trustIsSavedAndReported() throws {
+        let store = AIPromptStore(fileURL: file)
+        var changes = 0
+        store.onChange = { _ in changes += 1 }
+        let id = AIPromptLibrary.builtIns[1].id
+        #expect(store.setTrust(.trusted, for: id) && changes == 1)
+        #expect(!store.setTrust(.trusted, for: UUID()) && changes == 1)
+        #expect(AIPromptStore(fileURL: file).library.prompts.map(\.trust) == [.notAsked, .trusted, .notAsked])
+        #expect(store.setTrust(.review, for: id))
+        #expect(AIPromptStore(fileURL: file).library.prompt(id: id)?.trust == .review)
+        #expect(store.remove(id: id) && store.restoreBuiltIns())
+        #expect(store.library.prompt(id: id)?.trust == .notAsked)
+    }
+
+    @Test func removalIsReportedAfterTheChange() {
+        let store = AIPromptStore(fileURL: file)
+        var events: [String] = []
+        store.onChange = { events.append("change \($0.count)") }
+        store.onRemove = { events.append("remove \($0.uuidString)") }
+        let id = AIPromptLibrary.builtIns[0].id
+        store.remove(id: id)
+        store.remove(id: id)
+        #expect(events == ["change 2", "remove \(id.uuidString)"])
     }
 
     @Test func anUnreadableFileIsNeverWritten() throws {
@@ -110,7 +142,10 @@ struct AIPromptStoreTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let store = AIPromptStore(fileURL: file)
         try Data().write(to: file.deletingLastPathComponent())
+        store.onRemove = { _ in Issue.record("Nothing was removed") }
         #expect(!store.save(prompt("New")))
+        #expect(!store.setTrust(.trusted, for: AIPromptLibrary.builtIns[0].id))
+        #expect(!store.remove(id: AIPromptLibrary.builtIns[0].id))
         #expect(store.library == AIPromptLibrary())
         #expect(!store.isReadOnly)
     }

@@ -267,12 +267,20 @@ public final class LauncherModel {
 
     public func performPrimary() {
         followSelection()
+        reportReturnWithoutResult()
         guard !holdsReturn else { return }
         guard previewURL == nil, let result = top.selectedResult else { return }
         let actions = menuResult != nil ? filteredActions : result.actions
         let index = menuResult != nil ? actionSelection : 0
         guard actions.indices.contains(index) else { return }
         perform(actions[index], on: result)
+    }
+
+    /// Return and Cmd Return do nothing while a prompt's request runs, but one pressed just before the answer
+    /// is complete must not be followed by one that pastes it.
+    private func reportReturnWithoutResult() {
+        guard let run = top as? AIPromptRunModel, run.selectedResult == nil else { return }
+        run.returnPressedWhileBusy()
     }
 
     public func perform(_ action: ResultAction, on result: SearchResult) {
@@ -357,6 +365,11 @@ public final class LauncherModel {
     }
 
     // MARK: Footer
+
+    /// False while nothing is selected, when Cmd K has nothing to list.
+    var footerShowsActions: Bool {
+        actionsVisible || top.selectedResult != nil
+    }
 
     var footerPrimaryTitle: String? {
         guard previewURL == nil, actionsVisible || top.showsPrimaryHint, let result = top.selectedResult else { return nil }
@@ -447,6 +460,7 @@ public final class LauncherModel {
     /// list open it performs the row that shows the key.
     public func performAlternate() {
         followSelection()
+        reportReturnWithoutResult()
         guard let result = top.selectedResult,
               let action = actionsVisible ? listedAction(showing: Self.alternateKeyLabel) : top.alternateAction
         else { return }
@@ -462,6 +476,11 @@ public final class LauncherModel {
     /// Whether the top screen is the script with this result id.
     func isShowing(script id: String) -> Bool {
         (top as? ScriptInputScreenModel)?.scriptID == id
+    }
+
+    /// Whether any screen on the stack runs this prompt, such as below the paste prompt.
+    func isShowing(prompt id: UUID) -> Bool {
+        stack.contains { ($0 as? AIPromptRunModel)?.promptID == id }
     }
 
     /// Resets to an empty root, then pushes `screen` with `query` when given.

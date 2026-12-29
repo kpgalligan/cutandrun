@@ -137,7 +137,11 @@ public final class AIPromptEditorModel: ScreenModel {
         problem = AIPromptLibrary.problem(name: name, instruction: storedInstruction)
         guard problem == nil else { return }
         let id = promptID ?? UUID()
-        guard store.save(AIPrompt(id: id, name: name, instruction: storedInstruction, modifiedAt: now())) else {
+        let prompt = AIPrompt(
+            id: id, name: name, instruction: storedInstruction, modifiedAt: now(),
+            trusted: store.library.prompt(id: id)?.trusted
+        )
+        guard store.save(prompt) else {
             problem = store.isReadOnly
                 ? AIPromptsScreenModel.readOnlyNotice
                 : "Could not save the prompt. Your text is still here. Try again."

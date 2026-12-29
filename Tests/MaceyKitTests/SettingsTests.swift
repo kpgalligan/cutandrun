@@ -464,6 +464,7 @@ struct SettingsModelTests {
     private let systemShortcuts = FakeSystemShortcuts()
     let keyboardSettingsOpens = LauncherModelTests.Counter()
     let hotKeys: HotKeySettings
+    let prompts: AIPromptStore
     let model: SettingsModel
 
     init() {
@@ -496,6 +497,7 @@ struct SettingsModelTests {
         clipboardStore = ClipboardStore(
             directory: clips.directory, defaults: clips.defaults, imageBytes: { $0.rawValue * unit }
         )
+        prompts = AIPromptStore(fileURL: directory.appendingPathComponent("Prompts/prompts.json"))
         model = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: clipboardStore,
@@ -506,6 +508,7 @@ struct SettingsModelTests {
             systemShortcuts: systemShortcuts,
             defaults: defaults,
             preferences: LauncherPreferencesStore(fileURL: directory.appendingPathComponent("support/launcher.json")),
+            prompts: prompts,
             loginItem: login,
             usage: UsageStore(fileURL: directory.appendingPathComponent("usage.json")),
             pasteSettings: PasteSettings(defaults: defaults),
@@ -1463,6 +1466,70 @@ extension HotKeySettingsTests {
     }
 }
 
+private let fixIt = HotKeyAction.prompt(id: UUID(), title: "Fix It")
+
+extension HotKeySettingsTests {
+    @Test func promptKeyRegistersFiresAndConflicts() throws {
+        settings.updatePrompts([fixIt, greet])
+        #expect(settings.promptActions == [fixIt] && settings.action(id: fixIt.id) == fixIt)
+        #expect(settings.assign(launcherDefault, to: fixIt, replacing: true) == .conflict(.launcher))
+        #expect(settings.assign(clipboardDefault, to: fixIt) == .conflict(.clipboardHistory))
+        #expect(settings.assign(commandShiftV, to: fixIt) == .assigned)
+        #expect(settings.assign(commandShiftV, to: askAI) == .conflict(fixIt))
+        #expect(registrar.liveCount == 3 && settings.absentPromptActions.isEmpty)
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        let handler = try #require(registrar.handlers[binding(commandShiftV)])
+        handler()
+        #expect(fired == [fixIt] && fired.first?.promptID == fixIt.promptID)
+    }
+
+    @Test func promptKeySurvivesARename() throws {
+        settings.updatePrompts([fixIt])
+        settings.assign(commandShiftV, to: fixIt)
+        let count = registrar.bindings.count
+        settings.updatePrompts([.prompt(id: try #require(fixIt.promptID), title: "Renamed")])
+        #expect(settings.action(holding: commandShiftV)?.title == "Renamed" && registrar.bindings.count == count)
+        var fired: [String] = []
+        settings.onFire = { fired.append($0.title) }
+        let handler = try #require(registrar.handlers[binding(commandShiftV)])
+        handler()
+        #expect(fired == ["Renamed"])
+    }
+
+    @Test func absentPromptKeepsItsKeyUntilRemoved() throws {
+        settings.updatePrompts([fixIt])
+        settings.assign(commandShiftV, to: fixIt)
+        let handler = try #require(registrar.handlers[binding(commandShiftV)])
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        settings.updatePrompts([])
+        handler()
+        #expect(fired.isEmpty && registrar.liveCount == 2 && settings.action(id: fixIt.id) == nil)
+        #expect(settings.absentPromptActions == [fixIt] && settings.absentScriptActions.isEmpty)
+        #expect(settings.assign(maximizeKey, to: fixIt) == .refused)
+        #expect(settings.assign(commandShiftV, to: askAI) == .conflict(fixIt))
+        #expect(settings.assign(nil, to: fixIt) == .assigned)
+        #expect(defaults.object(forKey: fixIt.defaultsKey) == nil && settings.absentPromptActions.isEmpty)
+        #expect(settings.assign(nil, to: fixIt) == .refused)
+    }
+
+    @Test func restartReservesAPromptKey() {
+        settings.updatePrompts([fixIt])
+        settings.assign(commandShiftV, to: fixIt)
+        defaults.set(commandShiftV.defaultsValue, forKey: "hotkeys.prompt:not-a-uuid")
+        let second = FakeRegistrar()
+        let restarted = Self.make(second, defaults)
+        restarted.refresh()
+        #expect(second.liveCount == 2 && restarted.absentPromptActions == [fixIt])
+        #expect(restarted.absentPromptActions.map(\.title) == ["AI Prompt"])
+        #expect(restarted.action(holding: commandShiftV) == fixIt)
+        restarted.updatePrompts([fixIt])
+        #expect(second.liveCount == 3 && restarted.absentPromptActions.isEmpty)
+        #expect(restarted.action(holding: commandShiftV)?.title == "Fix It")
+    }
+}
+
 extension SettingsModelTests {
     @Test func scriptRecordingAndAbsentRemoval() {
         hotKeys.updateScripts([greet])
@@ -1479,6 +1546,63 @@ extension SettingsModelTests {
         model.clearHotKey(greet)
         #expect(hotKeys.absentScriptActions.isEmpty && model.hotKeyNotice(for: greet) == nil)
         #expect(defaults.object(forKey: greet.defaultsKey) == nil)
+    }
+
+    @Test func promptTrustIsChosenInSettings() throws {
+        let id = AIPromptLibrary.builtIns[0].id
+        #expect(model.promptRows.map(\.name) == ["Fix Spelling and Grammar", "Improve Writing", "Make Shorter"])
+        #expect(!model.promptsReadOnly && model.promptNotice == nil)
+        model.setPromptTrust(.trusted, for: id)
+        #expect(model.promptRows[1].trust == .trusted && prompts.library.prompt(id: id)?.trust == .trusted)
+        model.setPromptTrust(.notAsked, for: id)
+        #expect(prompts.library.prompt(id: id)?.trust == .trusted && model.promptNotice == nil)
+
+        let folder = directory.appendingPathComponent("Prompts")
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        model.setPromptTrust(.review, for: id)
+        #expect(model.promptNotice == "Could not save the change. Try again.")
+        #expect(prompts.library.prompt(id: id)?.trust == .trusted)
+        model.setPromptTrust(.notAsked, for: id)
+        #expect(model.promptNotice != nil)
+        try FileManager.default.removeItem(at: folder)
+        model.setPromptTrust(.review, for: id)
+        #expect(model.promptNotice == nil && model.promptRows[1].trust == .review)
+    }
+
+    /// Wired as `AppDelegate` wires them.
+    @Test func deletingAPromptFreesItsHotKey() throws {
+        let (hotKeys, prompts) = (self.hotKeys, self.prompts)
+        prompts.onChange = { _ in hotKeys.updatePrompts(prompts.hotKeyActions) }
+        prompts.onRemove = { hotKeys.assign(nil, to: .prompt(id: $0, title: "")) }
+        hotKeys.updatePrompts(prompts.hotKeyActions)
+        let action = try #require(prompts.hotKeyActions.first)
+        model.configure(action)
+        #expect(model.recording == action)
+        model.finishRecording(commandShiftV)
+        #expect(hotKeys.hotKey(for: action) == commandShiftV && defaults.object(forKey: action.defaultsKey) != nil)
+        let live = registrar.liveCount
+        prompts.remove(id: try #require(action.promptID))
+        #expect(hotKeys.action(holding: commandShiftV) == nil && hotKeys.absentPromptActions.isEmpty)
+        #expect(defaults.object(forKey: action.defaultsKey) == nil && registrar.liveCount == live - 1)
+        prompts.restoreBuiltIns()
+        #expect(hotKeys.action(id: action.id) != nil && hotKeys.hotKey(for: action) == nil)
+
+        let other = try #require(prompts.hotKeyActions.last)
+        #expect(hotKeys.assign(commandShiftV, to: other) == .assigned)
+        hotKeys.updatePrompts([])
+        #expect(hotKeys.absentPromptActions == [other])
+        model.clearHotKey(other)
+        #expect(hotKeys.absentPromptActions.isEmpty && defaults.object(forKey: other.defaultsKey) == nil)
+    }
+
+    @Test func absentPromptRowHasNoPathLine() {
+        func height(_ path: String) -> CGFloat {
+            NSHostingView(rootView: AbsentScriptHotKeyRow(
+                title: "Fix It", path: path, note: "This prompt is not in your library", keyLabel: nil, onRemove: {}
+            )).fittingSize.height
+        }
+        #expect(height("") > 0 && height("") < height("/a"))
     }
 
     @Test func absentScriptRowFits() {

@@ -134,6 +134,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             systemShortcuts: SystemShortcutReader(),
             preferences: preferences,
             scripts: scripts,
+            prompts: promptStore,
             loginItem: SystemLoginItem(),
             usage: usage,
             windowSettings: windowSettings,
@@ -159,7 +160,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             hotKeys?.updateScripts(scripts.entries.map(\.hotKeyAction))
             scriptRuns?.prune(keeping: Set(scripts.entries.map(\.id)))
         }
-        promptStore.onChange = { [weak root] in root?.updatePromptResults($0) }
+        promptStore.onChange = { [weak root, weak promptStore, weak hotKeys] results in
+            root?.updatePromptResults(results)
+            guard let promptStore else { return }
+            hotKeys?.updatePrompts(promptStore.hotKeyActions)
+        }
+        // Only a deleted prompt gives up its hotkey; one that is merely missing keeps it reserved.
+        promptStore.onRemove = { [weak hotKeys] id in
+            hotKeys?.assign(nil, to: .prompt(id: id, title: ""))
+        }
         root.updatePromptResults(promptStore.rootResults)
         preferences.onChange = { [weak root] in root?.preferencesDidChange() }
         root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }
@@ -283,6 +292,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     pasteSettings: pasteSettings,
                     service: ai,
                     keys: keys,
+                    // NSApp.isActive is also true while only the panel shows.
+                    appIsActive: { NSRunningApplication.current.isActive },
                     capture: { [weak watcher] in watcher?.poll() },
                     dismiss: { weakModel?.onDismiss?() },
                     askForAccess: { weakModel?.push(.pasteAccess, query: "") },
@@ -319,6 +330,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return
             }
+            if let id = action.promptID {
+                guard self?.hotKeySettings?.action(id: action.id) != nil else { return }
+                panelController?.run(prompt: id)
+                return
+            }
             switch action.target {
             case nil:
                 panelController?.toggle()
@@ -341,6 +357,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         hotKeys.refresh()
+        hotKeys.updatePrompts(promptStore.hotKeyActions)
         // Script hotkeys register once the folder has been read.
         scripts.refresh()
         for action in HotKeyAction.allCases where hotKeys.unavailable.contains(action) {

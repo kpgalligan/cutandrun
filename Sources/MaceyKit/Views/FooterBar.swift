@@ -7,6 +7,7 @@ struct FooterBar: View {
     let primaryTitle: String?
     let alternateTitle: String?
     let shortcuts: [ScreenShortcut]
+    var showsActions = true
     var onHint: (FooterHint) -> Void = { _ in }
 
     var body: some View {
@@ -57,7 +58,9 @@ struct FooterBar: View {
                 hint(.shortcut(shortcut), title: shortcut.title, key: shortcut.keyLabel)
                 separator
             }
-            hint(.actions, title: "Actions", key: "Cmd K")
+            if showsActions {
+                hint(.actions, title: "Actions", key: "Cmd K")
+            }
         }
         // The outer hints' own padding reaches into the footer's margins.
         .padding(.horizontal, -FooterHintStyle.padding)

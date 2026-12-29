@@ -1,5 +1,23 @@
 import Foundation
 
+/// Whether a prompt sends the selected text without showing the request first.
+public enum AIPromptTrust: Hashable, Sendable {
+    case notAsked
+    case trusted
+    case review
+
+    /// What a user can choose. A prompt that was asked never goes back to `.notAsked`.
+    public static let choices: [AIPromptTrust] = [.trusted, .review]
+
+    public var title: String {
+        switch self {
+        case .notAsked: return "Ask on First Run"
+        case .trusted: return "Trust"
+        case .review: return "Review Every Time"
+        }
+    }
+}
+
 /// A saved instruction that runs on text.
 public struct AIPrompt: Codable, Hashable, Identifiable, Sendable {
     public static let maxInstructionLength = 4_000, symbol = "wand.and.stars"
@@ -8,17 +26,38 @@ public struct AIPrompt: Codable, Hashable, Identifiable, Sendable {
     public var name: String
     public var instruction: String
     public var modifiedAt: Date
+    /// nil until the user is asked, then whether the prompt is trusted. A `Bool`, so that no value a later
+    /// version writes can make the file unreadable.
+    public var trusted: Bool?
 
-    public init(id: UUID = UUID(), name: String, instruction: String, modifiedAt: Date) {
+    public init(id: UUID = UUID(), name: String, instruction: String, modifiedAt: Date, trusted: Bool? = nil) {
         self.id = id
         self.name = name
         self.instruction = instruction
         self.modifiedAt = modifiedAt
+        self.trusted = trusted
+    }
+
+    public var trust: AIPromptTrust {
+        get {
+            guard let trusted else { return .notAsked }
+            return trusted ? .trusted : .review
+        }
+        set {
+            switch newValue {
+            case .notAsked: trusted = nil
+            case .trusted: trusted = true
+            case .review: trusted = false
+            }
+        }
     }
 
     /// Trims the name and the instruction, and turns CRLF line ends into LF.
     public func normalized() -> AIPrompt {
-        AIPrompt(id: id, name: Self.normalized(name), instruction: Self.normalized(instruction), modifiedAt: modifiedAt)
+        AIPrompt(
+            id: id, name: Self.normalized(name), instruction: Self.normalized(instruction), modifiedAt: modifiedAt,
+            trusted: trusted
+        )
     }
 
     fileprivate static func normalized(_ text: String) -> String {
@@ -79,6 +118,14 @@ public struct AIPromptLibrary: Codable, Equatable, Sendable {
 
     public func prompt(id: UUID) -> AIPrompt? {
         prompts.first { $0.id == id }
+    }
+
+    /// Returns false when there is no such prompt.
+    @discardableResult
+    public mutating func setTrust(_ trust: AIPromptTrust, for id: UUID) -> Bool {
+        guard let index = prompts.firstIndex(where: { $0.id == id }) else { return false }
+        prompts[index].trust = trust
+        return true
     }
 
     @discardableResult
@@ -164,6 +211,12 @@ public enum AIPromptRequest {
     public static func display(_ request: AIRequest) -> String {
         request.messages.map(\.text).joined(separator: "\n\n")
             + "\n\nFixed instructions, sent with every prompt:\n\n\(request.system)"
+    }
+
+    /// The start of `text` on one line, with an ellipsis when it was cut.
+    public static func excerpt(_ text: String, limit: Int = 60) -> String {
+        let line = text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        return line.count > limit ? line.prefix(limit) + "…" : line
     }
 
     public static func answer(_ streamed: String) -> String {

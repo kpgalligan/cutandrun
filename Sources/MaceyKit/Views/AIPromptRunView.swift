@@ -83,25 +83,60 @@ struct AIPromptRunView: View {
                     "Return sends everything below to Anthropic (api.anthropic.com) with your API key, and Anthropic "
                         + "charges that key. Cut and Run saves none of it."
                 )
+                if screen.trust == .notAsked {
+                    note(
+                        "Return also trusts this prompt: later runs send the selected text without showing it "
+                            + "first. Cmd Return sends once and keeps reviewing."
+                    )
+                }
+                if let reviewNote = screen.reviewNote {
+                    note(reviewNote)
+                }
             }
         case .waiting:
-            note("Waiting for \(preview.model.name)")
+            HStack(spacing: 10) {
+                notes("Waiting for \(preview.model.name)")
+                Spacer(minLength: 0)
+                stopButton
+            }
         case .streaming:
-            note("\(preview.model.name) is answering")
+            HStack(spacing: 10) {
+                notes("\(preview.model.name) is answering")
+                Spacer(minLength: 0)
+                stopButton
+            }
         case .failed(let message):
-            note(message)
+            notes(message)
         case .stopped:
-            note("Stopped. The answer is not complete.")
+            notes("Stopped. The answer is not complete.")
         case .done:
-            note("Answer from \(preview.model.name)")
+            notes("Answer from \(preview.model.name)")
         case .blocked:
             EmptyView()
         }
     }
 
+    /// `status`, then what was sent without a review and what became of the trust choice.
+    private func notes(_ status: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            note(status)
+            if let sentLine = screen.sentLine {
+                note(sentLine)
+            }
+            if let trustNote = screen.trustNote {
+                note(trustNote)
+            }
+        }
+    }
+
+    private var stopButton: some View {
+        Button("Stop") { screen.perform(command: AIPromptCommand.stop) }
+            // Typing stays in the search field.
+            .focusable(false)
+    }
+
     private func source(_ preview: AIPromptPreview) -> String {
-        let count = preview.text.count
-        let size = "\(AIPromptRunModel.grouped(count)) \(count == 1 ? "character" : "characters")"
+        let size = AIPromptRunModel.characters(preview.text.count)
         switch preview.source {
         case .selection:
             return "\(screen.target?.name ?? "App"), selected text, \(size)"
@@ -112,7 +147,7 @@ struct AIPromptRunView: View {
 
     private func shownText(_ preview: AIPromptPreview) -> String {
         switch screen.phase {
-        case .review: return AIPromptRequest.display(preview.request)
+        case .review, .waiting: return AIPromptRequest.display(preview.request)
         case .done: return screen.output
         default: return screen.answer
         }
@@ -152,6 +187,15 @@ private struct AIPromptText: NSViewRepresentable {
     let id: UUID
     let text: String
 
+    /// Whether the last update showed a growing answer.
+    final class Coordinator {
+        var wasStreaming = false
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> ClipPreviewScrollView {
         let view = ClipPreviewScrollView()
         view.textView.setAccessibilityLabel("Request or answer")
@@ -161,11 +205,14 @@ private struct AIPromptText: NSViewRepresentable {
     func updateNSView(_ view: ClipPreviewScrollView, context: Context) {
         let offset = view.contentView.bounds.origin
         view.show(id: id, text: text, monospaced: false)
-        // New text starts at the top, but a growing answer must not scroll back while it is read.
-        if screen.phase == .streaming, offset.y > 0 {
+        // New text starts at the top, as the answer does after the request, but a growing answer must not
+        // scroll back while it is read.
+        let isStreaming = screen.phase == .streaming
+        if isStreaming, context.coordinator.wasStreaming, offset.y > 0 {
             view.contentView.scroll(to: offset)
             view.reflectScrolledClipView(view.contentView)
         }
+        context.coordinator.wasStreaming = isStreaming
         screen.onScrollPreview = { [weak view] pages in
             view?.scroll(pages: pages)
         }

@@ -52,22 +52,29 @@ public enum AIPromptRunPhase: Hashable, Sendable {
 }
 
 /// Runs one prompt: reads the selection, shows the request, sends it on Return, then pastes or copies the
-/// answer. The text and the answer live only here.
+/// answer. A trusted prompt sends the selection as soon as it is read. The text and the answer live only here.
 @MainActor
 @Observable
 public final class AIPromptRunModel: ScreenModel, PasteSource {
-    /// How long commands do nothing after what Return does changed, so that a press meant for the previous
-    /// state does not send, paste or copy.
+    /// How long commands do nothing after what Return does changed, a request was sent or Return was pressed
+    /// while it ran, so that a press meant for the previous state does not send, paste or copy.
     public static let returnHold: TimeInterval = LauncherModel.returnHold
     static let resultID = "macey.ai-prompt-run"
     static let lengthLimitMessage = "The answer reached the length limit, so it is not complete."
     static let emptyAnswerMessage = "Claude sent an empty answer."
+    static let trustedNote = "This prompt is now trusted. Change that in Settings > General > AI Prompts."
+    static let trustFailedNote = "Your choice could not be saved, so this prompt asks again next time."
+    static let inFrontNote = "Cut and Run was in front, so nothing was sent yet."
 
     public let title = "Run Prompt"
     /// The app that was frontmost when the screen opened.
     public let target: FrontApp?
 
     @ObservationIgnored private let prompt: AIPrompt
+    @ObservationIgnored private let store: AIPromptStore
+    /// Whether the text goes out as soon as it is read: the prompt is trusted and Cut and Run was not the
+    /// active app, so the selection is in the app the user is looking at. Fixed for the run.
+    @ObservationIgnored private let sendsAtOnce: Bool
     @ObservationIgnored private let reader: any SelectionReading
     @ObservationIgnored private let clipboard: any ClipboardAccess
     @ObservationIgnored private let frontApps: any FrontAppProviding
@@ -83,8 +90,12 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     @ObservationIgnored private let askForAccess: @MainActor () -> Void
     @ObservationIgnored private let onClose: @MainActor () -> Void
     @ObservationIgnored private var streamGeneration = 0
-    /// When what Return does last changed.
+    /// When the hold last started.
     @ObservationIgnored private var shownAt = Date.distantPast
+    /// The copied text the Use Copied Text row shows and takes, nil when it shows none.
+    private var copiedText: String?
+    /// Whether the last request was sent without `.review` showing it.
+    private var sentUnseen = false
     /// Set by the text that is on screen; gets -1 for Page Up and 1 for Page Down.
     @ObservationIgnored var onScrollPreview: (@MainActor (Int) -> Void)?
 
@@ -92,6 +103,12 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     public private(set) var preview: AIPromptPreview?
     /// What was streamed so far, untrimmed.
     public private(set) var answer = ""
+    /// The stored choice as this run knows it.
+    public private(set) var trust: AIPromptTrust
+    /// What became of the choice made in this run.
+    public private(set) var trustNote: String?
+    /// Why a trusted prompt shows the request first.
+    public private(set) var reviewNote: String?
     /// Why the last paste was refused.
     public private(set) var pasteProblem: String?
     public private(set) var needsAPIKey = false
@@ -101,7 +118,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     /// The running stream, nil when no stream runs.
     @ObservationIgnored public private(set) var streamTask: Task<Void, Never>?
 
-    /// Reads the selection once. nil when `query` is not a stored prompt's uuid.
+    /// Reads the selection once, and sends it when the prompt is trusted and `appIsActive` is false. nil when
+    /// `query` is not a stored prompt's uuid.
     public static func make(
         query: String,
         store: AIPromptStore,
@@ -113,6 +131,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         pasteSettings: PasteSettings,
         service: any AIStreaming,
         keys: any APIKeyStoring,
+        appIsActive: @escaping @MainActor () -> Bool,
         defaults: UserDefaults = .standard,
         now: @escaping @MainActor () -> Date = { Date() },
         capture: @escaping @MainActor () -> Void,
@@ -122,14 +141,16 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     ) -> AIPromptRunModel? {
         guard let id = UUID(uuidString: query), let prompt = store.library.prompt(id: id) else { return nil }
         return AIPromptRunModel(
-            prompt: prompt, reader: reader, clipboard: clipboard, frontApps: frontApps, permission: permission,
-            paster: paster, pasteSettings: pasteSettings, service: service, keys: keys, defaults: defaults,
-            now: now, capture: capture, dismiss: dismiss, askForAccess: askForAccess, onClose: onClose
+            prompt: prompt, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
+            permission: permission, paster: paster, pasteSettings: pasteSettings, service: service, keys: keys,
+            appIsActive: appIsActive(), defaults: defaults, now: now, capture: capture, dismiss: dismiss,
+            askForAccess: askForAccess, onClose: onClose
         )
     }
 
     private init(
         prompt: AIPrompt,
+        store: AIPromptStore,
         reader: any SelectionReading,
         clipboard: any ClipboardAccess,
         frontApps: any FrontAppProviding,
@@ -138,6 +159,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         pasteSettings: PasteSettings,
         service: any AIStreaming,
         keys: any APIKeyStoring,
+        appIsActive: Bool,
         defaults: UserDefaults,
         now: @escaping @MainActor () -> Date,
         capture: @escaping @MainActor () -> Void,
@@ -146,6 +168,10 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         onClose: @escaping @MainActor () -> Void
     ) {
         self.prompt = prompt
+        self.store = store
+        trust = prompt.trust
+        sendsAtOnce = prompt.trust == .trusted && !appIsActive
+        reviewNote = prompt.trust == .trusted && appIsActive ? Self.inFrontNote : nil
         self.reader = reader
         self.clipboard = clipboard
         self.frontApps = frontApps
@@ -164,6 +190,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         readSelection()
     }
 
+    public var promptID: UUID { prompt.id }
+
     /// Always empty: the screen takes no text.
     public var query: String {
         get { "" }
@@ -179,11 +207,13 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     public var options: [SearchResult] {
         guard case .blocked(let problem) = phase else { return [] }
         let copied = Self.option(
-            AIPromptCommand.useClipboard, title: "Use Copied Text", subtitle: "Nothing is sent yet", symbol: "clipboard"
+            AIPromptCommand.useClipboard, title: "Use Copied Text", subtitle: copiedSubtitle(problem),
+            symbol: "clipboard"
         )
         let cancel = Self.option(
             AIPromptCommand.cancel, title: "Cancel", subtitle: "Nothing is sent", symbol: "xmark"
         )
+        guard Self.offersCopiedText(problem) else { return [cancel] }
         switch problem {
         case .noPermission:
             let settings = Self.option(
@@ -191,13 +221,31 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
                 subtitle: "Then run the prompt again", symbol: "gearshape"
             )
             return [settings, copied, cancel]
-        case .clipboardEmpty, .tooLong(_, .clipboard):
-            return [cancel]
         default:
             return [copied, cancel]
         }
     }
 
+    private static func offersCopiedText(_ problem: AIPromptInputProblem) -> Bool {
+        switch problem {
+        case .clipboardEmpty, .tooLong(_, .clipboard): return false
+        default: return true
+        }
+    }
+
+    private func copiedSubtitle(_ problem: AIPromptInputProblem) -> String {
+        guard let copiedText else { return "Nothing is sent yet" }
+        return "\(sendsCopiedText(problem) ? "Sends now" : "Review first"): “\(AIPromptRequest.excerpt(copiedText))” · "
+            + Self.characters(copiedText.count)
+    }
+
+    /// Whether choosing the copied text sends it. Only for apps that never share their selection: with any
+    /// other problem the user may have meant other text.
+    private func sendsCopiedText(_ problem: AIPromptInputProblem) -> Bool {
+        sendsAtOnce && copiedText != nil && (problem == .noFocus || problem == .unsupported)
+    }
+
+    /// nil too while the request runs: Return must neither stop it nor do anything else.
     public var selectedResult: SearchResult? {
         guard !needsAPIKey else { return nil }
         let actions: [ResultAction]
@@ -207,14 +255,19 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
             return options.indices.contains(selection) ? options[selection] : nil
         case .review:
             let others = AIModelCatalog.all.filter { $0.id != preview?.model.id }
-            actions = [Self.command(AIPromptCommand.send, "Send to Claude")]
+            actions = (trust == .notAsked
+                ? [Self.command(AIPromptCommand.sendTrust, "Send and Trust Prompt"), Self.sendReview]
+                : [Self.command(AIPromptCommand.send, "Send to Claude")])
                 + others.map { Self.command(AIPromptCommand.modelPrefix + $0.id, "Use \($0.name)") }
                 + [Self.command(AIPromptCommand.cancel, "Cancel")]
         case .waiting, .streaming:
-            actions = [Self.command(AIPromptCommand.stop, "Stop"), Self.command(AIPromptCommand.cancel, "Cancel")]
+            return nil
         case .failed, .stopped:
             actions = [
-                Self.command(AIPromptCommand.review, "Review Again"), Self.command(AIPromptCommand.cancel, "Cancel"),
+                trust == .trusted
+                    ? Self.command(AIPromptCommand.retry, "Try Again")
+                    : Self.command(AIPromptCommand.review, "Review Again"),
+                Self.command(AIPromptCommand.cancel, "Cancel"),
             ]
         case .done:
             actions = doneActions
@@ -231,12 +284,36 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     }
 
     public var alternateAction: ResultAction? {
-        guard phase == .done, !needsAPIKey else { return nil }
-        return doneActions.dropFirst().first
+        guard !needsAPIKey else { return nil }
+        switch phase {
+        case .review: return trust == .notAsked ? Self.sendReview : nil
+        case .done: return doneActions.dropFirst().first
+        default: return nil
+        }
     }
+
+    private static let sendReview = command(AIPromptCommand.sendReview, "Send, Review Every Time")
 
     public var settingsSubtitle: String {
         "Loses this answer. Cancel to copy it first."
+    }
+
+    // MARK: Request
+
+    /// What went out, for a request that was sent without `.review` showing it.
+    public var sentLine: String? {
+        guard sentUnseen, let preview else { return nil }
+        switch phase {
+        case .blocked, .review: return nil
+        case .waiting, .streaming, .done, .failed, .stopped: break
+        }
+        let text: String
+        switch preview.source {
+        case .selection: text = "selected in \(target?.name ?? "the app")"
+        case .clipboard: text = "of copied text"
+        }
+        return "Sent to Anthropic (\(preview.model.name)): \(Self.characters(preview.text.count)) \(text), "
+            + "starting “\(AIPromptRequest.excerpt(preview.text))”."
     }
 
     // MARK: Answer
@@ -310,7 +387,17 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         case AIPromptCommand.useClipboard:
             useCopiedText()
         case AIPromptCommand.send:
-            send()
+            guard phase == .review, trust != .notAsked else { return }
+            send(unseen: false)
+        case AIPromptCommand.sendTrust:
+            guard phase == .review, trust == .notAsked else { return }
+            send(unseen: false, choosing: .trusted)
+        case AIPromptCommand.sendReview:
+            guard phase == .review, trust == .notAsked else { return }
+            send(unseen: false, choosing: .review)
+        case AIPromptCommand.retry:
+            guard isInterrupted, trust == .trusted else { return }
+            send(unseen: sentUnseen)
         case AIPromptCommand.review:
             reviewAgain()
         case AIPromptCommand.paste:
@@ -325,6 +412,13 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
             guard command.hasPrefix(AIPromptCommand.modelPrefix) else { return }
             use(modelID: String(command.dropFirst(AIPromptCommand.modelPrefix.count)))
         }
+    }
+
+    /// Return or Cmd Return was pressed while there was nothing for it to do. Starts the hold again while the
+    /// request runs, so that the next press cannot paste an answer that has just arrived.
+    func returnPressedWhileBusy() {
+        guard isOpen else { return }
+        shownAt = now()
     }
 
     /// Saves the key and returns to the review; sends nothing. Returns whether the key was saved.
@@ -362,6 +456,7 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     public func teardown() {
         cancelStream()
         preview = nil
+        copiedText = nil
         answer = ""
     }
 
@@ -402,16 +497,37 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         count.formatted(.number.locale(Locale(identifier: "en_US")))
     }
 
+    static func characters(_ count: Int) -> String {
+        "\(grouped(count)) \(count == 1 ? "character" : "characters")"
+    }
+
     // MARK: - Input
 
     private func readSelection() {
-        guard let target else { return show(.blocked(.noApp)) }
-        guard permission.isGranted else { return show(.blocked(.noPermission)) }
+        guard let target else { return block(.noApp) }
+        guard permission.isGranted else { return block(.noPermission) }
         switch reader.selection(in: target) {
         case .success(let selected):
-            review(selected, source: .selection)
+            use(selected, source: .selection, sendingNow: sendsAtOnce)
         case .failure(let failure):
-            show(.blocked(Self.problem(failure)))
+            block(Self.problem(failure))
+        }
+    }
+
+    /// Shows `problem`. For a trusted prompt the row that takes the copied text shows it first, except on a
+    /// password field: what was copied beside one may be a password.
+    private func block(_ problem: AIPromptInputProblem) {
+        copiedText = nil
+        if trust == .trusted, problem != .secureField, Self.offersCopiedText(problem),
+           let text = currentClipboardText(), text.count <= AIPromptRequest.textLimit {
+            copiedText = text
+        }
+        show(.blocked(problem))
+    }
+
+    private func currentClipboardText() -> String? {
+        clipboard.currentText().flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
         }
     }
 
@@ -426,23 +542,30 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     }
 
     private func useCopiedText() {
-        guard options.contains(where: { $0.actions.first?.id == AIPromptCommand.useClipboard }) else { return }
-        guard let text = clipboard.currentText(),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return show(.blocked(.clipboardEmpty)) }
-        review(SelectedText(text: text, editability: .unknown), source: .clipboard)
+        guard case .blocked(let problem) = phase, Self.offersCopiedText(problem) else { return }
+        // The text the row showed, never a newer copy.
+        guard let text = copiedText ?? currentClipboardText() else { return block(.clipboardEmpty) }
+        use(
+            SelectedText(text: text, editability: .unknown), source: .clipboard,
+            sendingNow: sendsCopiedText(problem)
+        )
     }
 
-    private func review(_ input: SelectedText, source: AIPromptTextSource) {
+    /// Builds the request for `input`, then sends it or shows it for review.
+    private func use(_ input: SelectedText, source: AIPromptTextSource, sendingNow: Bool) {
         let count = input.text.count
         guard count <= AIPromptRequest.textLimit else {
-            return show(.blocked(.tooLong(count: count, source: source)))
+            return block(.tooLong(count: count, source: source))
         }
         let model = AIModelCatalog.model(
             id: defaults.string(forKey: AskAIScreenModel.modelDefaultsKey) ?? AIModelCatalog.defaultID
         )
         preview = AIPromptPreview(prompt: prompt, source: source, input: input, model: model)
-        show(.review)
+        if sendingNow {
+            send(unseen: true)
+        } else {
+            show(.review)
+        }
     }
 
     /// Enters `phase` and holds every command but Cancel and Stop.
@@ -466,27 +589,37 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
     }
 
     private func reviewAgain() {
+        guard isInterrupted, trust != .trusted else { return }
+        answer = ""
+        show(.review)
+    }
+
+    private var isInterrupted: Bool {
         switch phase {
-        case .failed, .stopped:
-            answer = ""
-            show(.review)
-        default:
-            break
+        case .failed, .stopped: return true
+        default: return false
         }
     }
 
     // MARK: - Stream
 
-    private func send() {
-        guard phase == .review, !needsAPIKey, let preview else { return }
+    /// Sends `preview.request`. Without a key it asks for one in `.review` instead, and sends and saves
+    /// nothing. `choice` is saved only here, once the request does go out.
+    private func send(unseen: Bool, choosing choice: AIPromptTrust? = nil) {
+        guard !needsAPIKey, let preview else { return }
         guard let key = keys.load() else {
+            if phase != .review { show(.review) }
             needsAPIKey = true
             return
         }
+        if let choice { save(choice) }
         cancelStream()
         answer = ""
         pasteProblem = nil
-        phase = .waiting
+        reviewNote = nil
+        copiedText = nil
+        sentUnseen = unseen
+        show(.waiting)
         let stream = service.stream(preview.request, apiKey: key)
         let generation = streamGeneration
         streamTask = Task { [weak self] in
@@ -506,6 +639,15 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
         }
     }
 
+    private func save(_ choice: AIPromptTrust) {
+        guard store.setTrust(choice, for: prompt.id) else {
+            trustNote = Self.trustFailedNote
+            return
+        }
+        trust = choice
+        trustNote = choice == .trusted ? Self.trustedNote : nil
+    }
+
     private var isOpen: Bool {
         phase == .waiting || phase == .streaming
     }
@@ -520,7 +662,8 @@ public final class AIPromptRunModel: ScreenModel, PasteSource {
             if AIPromptRequest.answer(answer).isEmpty {
                 fail(.other(Self.emptyAnswerMessage))
             } else {
-                show(.done)
+                // No new hold: the one from the send, or from a Return pressed since, is enough.
+                phase = .done
             }
         case .finished(.maxTokens):
             show(.failed(Self.lengthLimitMessage))

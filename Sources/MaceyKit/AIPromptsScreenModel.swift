@@ -12,7 +12,10 @@ public enum AIPromptCommand {
     public static let save = "save"
     public static let discard = "discard"
     public static let send = "send"
+    public static let sendTrust = "send-trust"
+    public static let sendReview = "send-review"
     public static let stop = "stop"
+    public static let retry = "retry"
     public static let review = "review"
     public static let paste = "paste"
     public static let pasteAnyway = "paste-anyway"
@@ -20,6 +23,9 @@ public enum AIPromptCommand {
     public static let useClipboard = "use-clipboard"
     public static let openAccessibility = "open-accessibility"
     public static let cancel = "cancel"
+    public static let trust = "trust"
+    public static let reviewAlways = "review-always"
+    public static let setHotKey = "set-hotkey"
     /// Followed by a model id.
     public static let modelPrefix = "model:"
 }
@@ -31,6 +37,7 @@ public final class AIPromptsScreenModel: ScreenModel {
     static let resultID = "macey.ai-prompts"
     static let readOnlyNotice = "Your saved prompts could not be read, so only the built-in ones are here and changes are off."
     static let deleteFailedNotice = "Could not delete the prompt. Try again."
+    static let trustFailedNotice = "Could not save the change. Try again."
     static let restoreFailedNotice = "Could not restore the built-in prompts. Try again."
 
     public let title = "AI Prompts"
@@ -64,6 +71,8 @@ public final class AIPromptsScreenModel: ScreenModel {
                 actions: [
                     AIPromptStore.runAction(prompt),
                     editAction(prompt),
+                    AIPromptStore.hotKeyAction(prompt),
+                ] + trustActions(prompt) + [
                     newAction,
                     command(AIPromptCommand.delete, "Delete Prompt"),
                     restoreAction,
@@ -130,6 +139,10 @@ public final class AIPromptsScreenModel: ScreenModel {
             guard let prompt = selectedPrompt else { return }
             // The selection keeps its index, so the next prompt takes the place of the deleted one.
             problem = store.remove(id: prompt.id) ? nil : Self.deleteFailedNotice
+        case AIPromptCommand.trust:
+            setTrust(.trusted)
+        case AIPromptCommand.reviewAlways:
+            setTrust(.review)
         case AIPromptCommand.restoreBuiltIns:
             let selected = selectedPrompt?.id
             problem = store.restoreBuiltIns() ? nil : Self.restoreFailedNotice
@@ -148,6 +161,20 @@ public final class AIPromptsScreenModel: ScreenModel {
     private var selectedPrompt: AIPrompt? {
         let prompts = prompts
         return prompts.indices.contains(selection) ? prompts[selection] : nil
+    }
+
+    private func setTrust(_ trust: AIPromptTrust) {
+        guard let prompt = selectedPrompt else { return }
+        problem = store.setTrust(trust, for: prompt.id) ? nil : Self.trustFailedNotice
+    }
+
+    /// The choices the prompt does not have yet.
+    private func trustActions(_ prompt: AIPrompt) -> [ResultAction] {
+        AIPromptTrust.choices.filter { $0 != prompt.trust }.map { trust in
+            trust == .trusted
+                ? command(AIPromptCommand.trust, "Trust Prompt")
+                : command(AIPromptCommand.reviewAlways, trust.title)
+        }
     }
 
     private var newAction: ResultAction {

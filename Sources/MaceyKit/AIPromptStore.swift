@@ -23,6 +23,8 @@ public final class AIPromptStore {
     @ObservationIgnored public var draft: AIPromptDraft?
     /// Gets `rootResults` after every change.
     @ObservationIgnored public var onChange: (@MainActor ([SearchResult]) -> Void)?
+    /// Gets the id of a prompt the user deleted, after `onChange`.
+    @ObservationIgnored public var onRemove: (@MainActor (UUID) -> Void)?
 
     public init(fileURL: URL = AIPromptStore.defaultURL) {
         self.fileURL = fileURL
@@ -50,8 +52,16 @@ public final class AIPromptStore {
     @discardableResult
     public func remove(id: UUID) -> Bool {
         var candidate = library
-        guard candidate.remove(id: id) != nil else { return false }
-        return persist(candidate)
+        guard candidate.remove(id: id) != nil, persist(candidate) else { return false }
+        onRemove?(id)
+        return true
+    }
+
+    /// Returns false, changing nothing, when there is no such prompt or it cannot be saved.
+    @discardableResult
+    public func setTrust(_ trust: AIPromptTrust, for id: UUID) -> Bool {
+        var candidate = library
+        return candidate.setTrust(trust, for: id) && persist(candidate)
     }
 
     /// Adds the built-in prompts that are missing. True without writing when none are.
@@ -66,8 +76,13 @@ public final class AIPromptStore {
     /// One root search row for each prompt, by name.
     public var rootResults: [SearchResult] {
         library.matches(query: "").map { prompt in
-            Self.row(prompt, subtitle: "AI Prompt", actions: [Self.runAction(prompt)])
+            Self.row(prompt, subtitle: "AI Prompt", actions: [Self.runAction(prompt), Self.hotKeyAction(prompt)])
         }
+    }
+
+    /// One for each prompt, by name.
+    public var hotKeyActions: [HotKeyAction] {
+        library.matches(query: "").map { .prompt(id: $0.id, title: $0.name) }
     }
 
     static func row(_ prompt: AIPrompt, subtitle: String, actions: [ResultAction]) -> SearchResult {
@@ -87,6 +102,14 @@ public final class AIPromptStore {
             id: AIPromptCommand.run,
             title: "Run on Selected Text",
             effect: .pushScreen(.aiPromptRun, query: prompt.id.uuidString)
+        )
+    }
+
+    static func hotKeyAction(_ prompt: AIPrompt) -> ResultAction {
+        ResultAction(
+            id: AIPromptCommand.setHotKey,
+            title: "Set Hotkey\u{2026}",
+            effect: .configureHotKey(HotKeyAction.prompt(id: prompt.id, title: prompt.name).id)
         )
     }
 

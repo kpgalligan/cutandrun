@@ -8,7 +8,7 @@ Open Cut and Run Settings and choose General. Turn on Launch at login to ask mac
 
 In Settings > General > Launcher backup, choose Export JSON and save the file outside the Cut and Run support folder. Keep it private. The plain text file can contain local paths, search URLs and tokens in Quicklinks.
 
-The version 1 backup includes aliases and explicit clears, favorites, fallback order, hidden results, Quicklinks and shortcut overrides for the launcher, commands, layouts and apps. It includes removed shortcuts and reservations for unavailable apps. The receiving Mac supplies the default layout shortcut setting and keyboard labels. A physical key can type a different character on another keyboard.
+The version 1 backup includes aliases and explicit clears, favorites, fallback order, hidden results, Quicklinks and shortcut overrides for the launcher, commands, layouts, apps, scripts and AI prompts. It includes removed shortcuts and reservations for unavailable apps, scripts and prompts. The prompts themselves are not included. The receiving Mac supplies the default layout shortcut setting and keyboard labels. A physical key can type a different character on another keyboard.
 
 Login registration, feature switches, permissions, monitored folders, clipboard data, AI settings and keys, and usage history stay local. Use Settings > Snippets for separate JSON export and reviewed import of snippets. Snippet exports also contain plain text.
 

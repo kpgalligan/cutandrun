@@ -21,6 +21,7 @@ struct LauncherRootView: View {
                 primaryTitle: model.footerPrimaryTitle,
                 alternateTitle: model.footerAlternateTitle,
                 shortcuts: model.footerShortcuts,
+                showsActions: model.footerShowsActions,
                 onHint: { model.perform($0) }
             )
         }

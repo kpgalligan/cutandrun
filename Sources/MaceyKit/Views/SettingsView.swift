@@ -150,6 +150,9 @@ struct SettingsView: View {
                     caption(notice)
                 }
             }
+            if !model.promptRows.isEmpty {
+                aiPrompts
+            }
             Section("Updates") {
                 LabeledContent("Version") {
                     Text(model.appVersion)
@@ -379,6 +382,27 @@ struct SettingsView: View {
                         caption("A shortcut opens the script. Press Return there to run it.")
                     }
                 }
+                if !model.hotKeys.promptActions.isEmpty || !model.hotKeys.absentPromptActions.isEmpty {
+                    Section {
+                        ForEach(model.hotKeys.promptActions) { action in
+                            hotKeyRow(action)
+                        }
+                        ForEach(model.hotKeys.absentPromptActions) { action in
+                            AbsentScriptHotKeyRow(
+                                title: action.title,
+                                path: "",
+                                note: "This prompt is not in your library",
+                                keyLabel: model.hotKeys.hotKey(for: action)?.label,
+                                onRemove: { model.clearHotKey(action) }
+                            )
+                            .id(action.id)
+                        }
+                    } header: {
+                        Text("AI Prompts")
+                    } footer: {
+                        caption("A shortcut runs the prompt on the selected text. Press Return to paste the answer.")
+                    }
+                }
                 Section("Applications") {
                     ForEach(model.hotKeys.appActions) { action in
                         hotKeyRow(action)
@@ -460,6 +484,26 @@ struct SettingsView: View {
 
     // MARK: - Ask AI
 
+    private var aiPrompts: some View {
+        Section("AI Prompts") {
+            ForEach(model.promptRows) { prompt in
+                Picker(prompt.name, selection: Binding(
+                    get: { prompt.trust },
+                    set: { model.setPromptTrust($0, for: prompt.id) }
+                )) {
+                    ForEach((prompt.trust == .notAsked ? [.notAsked] : []) + AIPromptTrust.choices, id: \.self) { trust in
+                        Text(trust.title).tag(trust)
+                    }
+                }
+            }
+            .disabled(model.promptsReadOnly)
+            if let notice = model.promptNotice {
+                caption(notice)
+            }
+            caption("A new prompt asks on its first run. Trust sends the selected text to Anthropic as soon as you run the prompt, without showing it first. The answer is always shown before it replaces anything.")
+        }
+    }
+
     @ViewBuilder
     private var apiKeyRow: some View {
         if model.hasAPIKey {
@@ -502,10 +546,13 @@ struct SettingsView: View {
     }
 }
 
-/// A script that has a hotkey but is not in the chosen folder: the hotkey can only be removed.
+/// A script that has a hotkey but is not in the chosen folder, or an AI prompt that is not in the library:
+/// the hotkey can only be removed.
 struct AbsentScriptHotKeyRow: View {
     let title: String
+    /// Not shown when empty.
     let path: String
+    var note = "Not in the script folder"
     let keyLabel: String?
     let onRemove: @MainActor () -> Void
 
@@ -520,12 +567,14 @@ struct AbsentScriptHotKeyRow: View {
                 Button("Remove") { onRemove() }
                     .fixedSize()
             }
-            Text(path)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Text("Not in the script folder")
+            if !path.isEmpty {
+                Text(path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(note)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -75,6 +75,11 @@ struct AIPromptScreenTests {
                 id: "run", title: "Run on Selected Text", effect: .pushScreen(.aiPromptRun, query: id.uuidString)
             ),
             ResultAction(id: "edit", title: "Edit Prompt", effect: .pushScreen(.aiPromptEditor, query: id.uuidString)),
+            ResultAction(
+                id: "set-hotkey", title: "Set Hotkey\u{2026}", effect: .configureHotKey("prompt:\(id.uuidString)")
+            ),
+            ResultAction(id: "trust", title: "Trust Prompt", effect: .screenCommand("trust")),
+            ResultAction(id: "review-always", title: "Review Every Time", effect: .screenCommand("review-always")),
             ResultAction(id: "new", title: "New Prompt", effect: .pushScreen(.aiPromptEditor, query: "")),
             ResultAction(id: "delete", title: "Delete Prompt", effect: .screenCommand("delete")),
             ResultAction(
@@ -129,6 +134,39 @@ struct AIPromptScreenTests {
         #expect(list.notice == nil)
     }
 
+    @Test func trustActionsOfferTheOtherChoices() throws {
+        let list = try list()
+        list.moveSelection(by: 1)
+        let id = AIPromptLibrary.builtIns[0].id
+        func trustIDs() -> [String] {
+            list.selectedResult?.actions.map(\.id).filter { ["trust", "review-always"].contains($0) } ?? []
+        }
+        try perform(AIPromptCommand.trust)
+        #expect(store.library.prompt(id: id)?.trust == .trusted && trustIDs() == ["review-always"])
+        try perform(AIPromptCommand.reviewAlways)
+        #expect(store.library.prompt(id: id)?.trust == .review && trustIDs() == ["trust"])
+        #expect(list.selectedResult?.title == "Improve Writing" && list.notice == nil)
+
+        try FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        try Data().write(to: file.deletingLastPathComponent())
+        try perform(AIPromptCommand.trust)
+        #expect(store.library.prompt(id: id)?.trust == .review)
+        #expect(list.notice == "Could not save the change. Try again.")
+    }
+
+    @Test(arguments: [AIPromptTrust.trusted, .review])
+    func anEditKeepsTheTrustChoice(_ trust: AIPromptTrust) throws {
+        let list = try list()
+        let id = AIPromptLibrary.builtIns[1].id
+        store.setTrust(trust, for: id)
+        try perform(AIPromptCommand.edit)
+        try editor().instruction = "Changed"
+        #expect(model.performShortcut("s"))
+        #expect(model.top === list)
+        let saved = try #require(AIPromptStore(fileURL: file).library.prompt(id: id))
+        #expect(saved.instruction == "Changed" && saved.trust == trust)
+    }
+
     // MARK: Editor
 
     @Test func newPromptIsSavedAndSelected() throws {
@@ -145,7 +183,7 @@ struct AIPromptScreenTests {
         #expect(model.top === list)
         #expect(list.selectedResult?.title == "Mine")
         let saved = try #require(store.library.prompts.last)
-        #expect(saved.instruction == "Say it\nbetter." && saved.modifiedAt == now)
+        #expect(saved.instruction == "Say it\nbetter." && saved.modifiedAt == now && saved.trust == .notAsked)
         #expect(store.draft == nil)
         #expect(AIPromptStore(fileURL: file).library == store.library)
     }

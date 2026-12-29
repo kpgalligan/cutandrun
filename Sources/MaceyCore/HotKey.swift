@@ -112,16 +112,22 @@ public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
     /// "launcher", or the command's id.
     public let id: String
     public let title: String
-    /// nil for the launcher, apps and scripts.
+    /// nil for the launcher, apps, scripts and AI prompts.
     public let target: CommandTarget?
 
     public let appURL: URL?
     /// nil except for scripts.
     public let scriptURL: URL?
+    /// nil except for AI prompts.
+    public let promptID: UUID?
 
-    private init(id: String, title: String, target: CommandTarget?, appURL: URL? = nil, scriptURL: URL? = nil) {
+    private init(
+        id: String, title: String, target: CommandTarget?, appURL: URL? = nil, scriptURL: URL? = nil,
+        promptID: UUID? = nil
+    ) {
         self.appURL = appURL
         self.scriptURL = scriptURL
+        self.promptID = promptID
         self.id = id
         self.title = title
         self.target = target
@@ -136,6 +142,10 @@ public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
 
     public static func script(url: URL, title: String) -> HotKeyAction {
         HotKeyAction(id: "script:\(url.path)", title: title, target: nil, scriptURL: url)
+    }
+
+    public static func prompt(id: UUID, title: String) -> HotKeyAction {
+        HotKeyAction(id: "prompt:\(id.uuidString)", title: title, target: nil, promptID: id)
     }
 
     public static func command(_ command: CommandDescriptor) -> HotKeyAction {

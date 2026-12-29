@@ -172,4 +172,15 @@ struct HotKeyTests {
         #expect(HotKeyAction.command(id: action.id) == nil)
         #expect(HotKeyAction.allCases.allSatisfy { $0.scriptURL == nil })
     }
+
+    @Test func promptActions() {
+        let id = UUID()
+        let action = HotKeyAction.prompt(id: id, title: "Fix It")
+        #expect(action.id == "prompt:\(id.uuidString)" && action.defaultsKey == "hotkeys.prompt:\(id.uuidString)")
+        #expect(action.title == "Fix It" && action.promptID == id)
+        #expect(action.target == nil && action.appURL == nil && action.scriptURL == nil)
+        #expect(action.defaultHotKey == nil && action.layout == nil)
+        #expect(action == .prompt(id: id, title: "Renamed") && HotKeyAction.command(id: action.id) == nil)
+        #expect(HotKeyAction.allCases.allSatisfy { $0.promptID == nil })
+    }
 }

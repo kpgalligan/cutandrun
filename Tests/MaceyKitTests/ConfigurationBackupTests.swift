@@ -199,6 +199,46 @@ struct ConfigurationBackupTests {
         #expect(try ConfigurationBackup.snapshot(store: store, keys: keys) == backup)
     }
 
+    @Test func promptBindingsRoundTrip() throws {
+        let live = HotKeyAction.prompt(id: UUID(), title: "Fix It")
+        let absent = HotKeyAction.prompt(id: UUID(), title: "Gone")
+        let liveKey = HotKey(keyCode: 3, modifiers: [.option], keyLabel: "T")
+        let absentKey = HotKey(keyCode: 36, modifiers: [.option], keyLabel: "Return")
+        keys.updatePrompts([live, absent])
+        #expect(keys.assign(liveKey, to: live) == .assigned && keys.assign(absentKey, to: absent) == .assigned)
+        keys.updatePrompts([live])
+        let backup = try ConfigurationBackup.snapshot(store: store, keys: keys)
+        #expect(backup.version == 1 && Set(backup.hotKeys.map(\.id)) == [absent.id, live.id])
+        try ConfigurationBackup().restore(store: store, keys: keys)
+        #expect(keys.hotKey(for: live) == nil && keys.absentPromptActions.isEmpty && registrar.liveCount == 2)
+        #expect(defaults.object(forKey: live.defaultsKey) == nil && defaults.object(forKey: absent.defaultsKey) == nil)
+        try backup.restore(store: store, keys: keys)
+        #expect(keys.hotKey(for: live) == liveKey && keys.absentPromptActions == [absent])
+        #expect(keys.action(holding: liveKey)?.title == "Fix It" && registrar.liveCount == 3)
+        #expect(try ConfigurationBackup.snapshot(store: store, keys: keys) == backup)
+    }
+
+    @Test func promptIDsAreForHotKeysOnly() throws {
+        let uuid = UUID()
+        let valid = "prompt:\(uuid.uuidString)"
+        #expect(ConfigurationBackup.hotKeyAction(valid)?.promptID == uuid)
+        #expect(ConfigurationBackup.promptAction(valid)?.title == "AI Prompt" && ConfigurationBackup.action(valid) == nil)
+        _ = try ConfigurationBackup(hotKeys: [key(valid, 36)]).validated(keys: keys)
+        _ = try ConfigurationBackup(removedHotKeys: [valid]).validated(keys: keys)
+        let lowercase = "prompt:5b1f0c52-6a0e-4e0b-9c1d-0a7c6b2e4d01"
+        for id in ["prompt:", "prompt:x", lowercase, valid + " ", "Prompt:\(uuid.uuidString)", uuid.uuidString] {
+            #expect(ConfigurationBackup.promptAction(id) == nil)
+            #expect(throws: (any Error).self) { try ConfigurationBackup(hotKeys: [key(id, 36)]).validated(keys: keys) }
+            #expect(throws: (any Error).self) { try ConfigurationBackup(removedHotKeys: [id]).validated(keys: keys) }
+        }
+        let misplaced: [ConfigurationBackup] = [
+            .init(aliases: [.init(id: valid, value: "aa")]), .init(favorites: [valid]), .init(hiddenResultIDs: [valid]),
+        ]
+        for backup in misplaced {
+            #expect(throws: (any Error).self) { try backup.validated(keys: keys) }
+        }
+    }
+
     @Test func scriptIDsAreForHotKeysOnly() throws {
         let valid = "script:/Scripts/a.sh"
         #expect(ConfigurationBackup.hotKeyAction(valid)?.scriptURL?.path == "/Scripts/a.sh")

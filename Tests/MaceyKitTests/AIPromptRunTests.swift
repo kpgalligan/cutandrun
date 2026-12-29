@@ -30,6 +30,17 @@ struct AIPromptRunTests {
         var now = Date(timeIntervalSince1970: 1_800_000_000)
     }
 
+    /// Whether Cut and Run is the active app.
+    final class Active {
+        var isActive = false
+        private(set) var reads = 0
+
+        func read() -> Bool {
+            reads += 1
+            return isActive
+        }
+    }
+
     /// The order of what a paste or copy does.
     final class Log {
         var events: [String] = []
@@ -44,6 +55,7 @@ struct AIPromptRunTests {
     private let safari = Self.safari
     private let prompt = AIPromptLibrary.builtIns[0]
     private let clock = Clock()
+    private let active = Active()
     private let log = Log()
     private let reader = FakeSelectionReader(.success(SelectedText(text: "helo wrld", editability: .editable)))
     private let clipboard = FakeClipboard()
@@ -54,8 +66,11 @@ struct AIPromptRunTests {
     private let keys = StubKeys(key: "k")
     private let defaults = UserDefaults(suiteName: "AIPromptRunTests-\(UUID().uuidString)")!
     private let pasteSettings: PasteSettings
+    private let store: AIPromptStore
+    private let storeFolder: URL
     private let model: LauncherModel
 
+    /// The prompt is reviewed every time unless a test calls `trust`.
     init() throws {
         pasteSettings = PasteSettings(defaults: defaults)
         let fixture = try Fixture(apps: [])
@@ -63,7 +78,11 @@ struct AIPromptRunTests {
         let root = RootScreenModel(
             indexer: AppIndexer(roots: [fixture.appsRoot]), catalog: CommandCatalog.all, files: StubFiles(), usage: usage
         )
-        let store = AIPromptStore(fileURL: fixture.base.appendingPathComponent("Prompts/prompts.json"))
+        storeFolder = fixture.base.appendingPathComponent("Prompts")
+        let store = AIPromptStore(fileURL: storeFolder.appendingPathComponent("prompts.json"))
+        store.setTrust(.review, for: prompt.id)
+        self.store = store
+        let active = self.active
         let (clock, log, reader, clipboard, frontApps) = (self.clock, self.log, self.reader, self.clipboard, self.frontApps)
         let (permission, paster, ai, keys) = (self.permission, self.paster, self.ai, self.keys)
         let (defaults, pasteSettings) = (self.defaults, self.pasteSettings)
@@ -74,7 +93,7 @@ struct AIPromptRunTests {
                 return AIPromptRunModel.make(
                     query: query, store: store, reader: reader, clipboard: clipboard, frontApps: frontApps,
                     permission: permission, paster: paster, pasteSettings: pasteSettings, service: ai, keys: keys,
-                    defaults: defaults, now: { clock.now },
+                    appIsActive: { active.read() }, defaults: defaults, now: { clock.now },
                     capture: { log.events.append("capture \(clipboard.writes.count)") },
                     dismiss: { launcher?.onDismiss?() },
                     askForAccess: { launcher?.push(.pasteAccess, query: "") },
@@ -96,6 +115,24 @@ struct AIPromptRunTests {
 
     private var dismissals: Int { log.events.count { $0.hasPrefix("dismiss") } }
 
+    private func trust(_ trust: AIPromptTrust) {
+        store.setTrust(trust, for: prompt.id)
+    }
+
+    private var storedTrust: AIPromptTrust? {
+        store.library.prompt(id: prompt.id)?.trust
+    }
+
+    /// Makes every later save fail.
+    private func breakStore() throws {
+        try FileManager.default.removeItem(at: storeFolder)
+        try Data().write(to: storeFolder)
+    }
+
+    private var copiedSubtitle: String? {
+        (model.top as? AIPromptRunModel)?.options.first { $0.title == "Use Copied Text" }?.subtitle
+    }
+
     private func open() throws -> AIPromptRunModel {
         model.push(.aiPromptRun, query: prompt.id.uuidString)
         return try #require(model.top as? AIPromptRunModel)
@@ -113,7 +150,7 @@ struct AIPromptRunTests {
         run.selectedResult?.actions.map(\.title) ?? []
     }
 
-    /// Opens the screen, sends the request and waits for the stream to end. The hold is still on.
+    /// Opens the screen, sends the request and waits for the stream to end. The hold of the send is still on.
     private func finish(
         _ events: [AIStreamEvent] = [.text("Hello "), .text("world"), .finished(.endTurn)], error: AIError? = nil,
         copied: Bool = false
@@ -310,7 +347,7 @@ struct AIPromptRunTests {
         #expect(permission.requests == 1 && permission.settingsOpens == 1 && dismissals == 1)
     }
 
-    @Test func pasteAndCopyAreHeldAfterTheStream() async throws {
+    @Test func pasteAndCopyAreHeldAfterTheSend() async throws {
         let run = try await finish()
         #expect(run.phase == .done)
         model.performPrimary()
@@ -467,9 +504,12 @@ struct AIPromptRunTests {
         pass()
         model.performPrimary()
         await waitUntil { run.phase == .streaming }
-        #expect(ids(run).first == "stop" && run.output.isEmpty)
+        #expect(run.selectedResult == nil && run.alternateAction == nil && run.output.isEmpty)
+        #expect(!model.footerShowsActions)
+        model.actionsVisible = true
+        #expect(!model.actionsVisible)
         // Stop is not held.
-        model.performPrimary()
+        run.perform(command: AIPromptCommand.stop)
         #expect(run.phase == .stopped && run.answer == "Part" && run.streamTask == nil)
         #expect(ids(run) == ["review", "cancel"])
         await waitUntil { ai.heldTerminated }
@@ -663,7 +703,7 @@ struct AIPromptRunTests {
         #expect(run.caption?.hasPrefix(
             "Pasting into Safari needs the Accessibility permission. Return shows how to allow it. "
         ) == true)
-        // A Return meant for Stop does not open the prompt.
+        // A Return pressed right after the send does not open the prompt.
         model.performPrimary()
         #expect(model.top === run)
         pass()
@@ -681,6 +721,368 @@ struct AIPromptRunTests {
         again.select(1)
         model.performPrimary()
         #expect(clipboard.writes == [.text("Answer")] && paster.pasted.isEmpty && pasteSettings.copyInstead)
+    }
+
+    // MARK: Trust
+
+    @Test func theFirstRunAsks() throws {
+        trust(.notAsked)
+        let run = try open()
+        #expect(run.phase == .review && run.trust == .notAsked && run.promptID == prompt.id && active.reads == 1)
+        #expect(Array(ids(run).prefix(2)) == ["send-trust", "send-review"] && ids(run).last == "cancel")
+        #expect(Array(titles(run).prefix(2)) == ["Send and Trust Prompt", "Send, Review Every Time"])
+        #expect(run.alternateAction?.id == "send-review" && model.footerAlternateTitle == "Send, Review Every Time")
+        #expect(try model.keyLabel(for: #require(run.alternateAction)) == "Cmd Return")
+        #expect(run.reviewNote == nil && run.trustNote == nil && run.sentLine == nil)
+
+        // Held at first, and there is no plain Send here.
+        model.performPrimary()
+        model.performAlternate()
+        pass()
+        run.perform(command: AIPromptCommand.send)
+        #expect(run.phase == .review && storedTrust == .notAsked && ai.requests.isEmpty)
+        run.perform(command: AIPromptCommand.cancel)
+        #expect(model.stack.count == 1 && storedTrust == .notAsked && ai.requests.isEmpty)
+    }
+
+    @Test func returnTrustsAndCmdReturnKeepsReviewing() async throws {
+        trust(.notAsked)
+        var run = try open()
+        let request = run.preview?.request
+        pass()
+        model.performPrimary()
+        #expect(storedTrust == .trusted && run.trust == .trusted && run.phase == .waiting)
+        #expect(run.trustNote == "This prompt is now trusted. Change that in Settings > General > AI Prompts.")
+        #expect(run.sentLine == nil && ai.requests == [request])
+        await run.streamTask?.value
+        #expect(run.phase == .done)
+        model.pop()
+
+        trust(.notAsked)
+        run = try open()
+        pass()
+        model.performAlternate()
+        #expect(storedTrust == .review && run.trust == .review && run.trustNote == nil && run.phase == .waiting)
+        #expect(ai.requests.count == 2)
+        model.pop()
+
+        run = try open()
+        #expect(run.phase == .review && run.alternateAction == nil)
+        #expect(ids(run).first == "send" && !ids(run).contains("send-trust"))
+    }
+
+    @Test func withoutAKeyTheChoiceIsNotSaved() throws {
+        trust(.notAsked)
+        keys.key = nil
+        let run = try open()
+        pass()
+        model.performPrimary()
+        #expect(run.needsAPIKey && run.alternateAction == nil && storedTrust == .notAsked && ai.requests.isEmpty)
+        #expect(run.saveAPIKey("new"))
+        #expect(ids(run).first == "send-trust" && storedTrust == .notAsked)
+        pass()
+        model.performPrimary()
+        #expect(storedTrust == .trusted && ai.keys == ["new"])
+    }
+
+    @Test func aChoiceThatCannotBeSavedStillSends() async throws {
+        trust(.notAsked)
+        let run = try open()
+        try breakStore()
+        ai.enqueue([], error: .overloaded)
+        pass()
+        model.performPrimary()
+        #expect(ai.requests.count == 1 && run.trust == .notAsked && storedTrust == .notAsked)
+        #expect(run.trustNote == "Your choice could not be saved, so this prompt asks again next time.")
+        await run.streamTask?.value
+        #expect(ids(run) == ["review", "cancel"])
+    }
+
+    @Test func aTrustedPromptSendsAtOnce() async throws {
+        trust(.trusted)
+        let run = try open()
+        #expect(run.phase == .waiting && run.preview?.source == .selection)
+        #expect(ai.requests == [try #require(run.preview?.request)] && ai.keys == ["k"])
+        #expect(ai.requests == [AIPromptRequest.make(
+            prompt: prompt, text: "helo wrld", model: AIModelCatalog.model(id: AIModelCatalog.defaultID)
+        )])
+        let name = try #require(run.preview?.model.name)
+        let line = "Sent to Anthropic (\(name)): 9 characters selected in Safari, starting “helo wrld”."
+        #expect(run.sentLine == line && run.trustNote == nil && run.reviewNote == nil)
+        await run.streamTask?.value
+        #expect(run.phase == .done && run.sentLine == line)
+        #expect(clipboard.reads == 0 && active.reads == 1)
+
+        // Hotkey, then Return on the answer: no hold beyond the one from the send.
+        model.performPrimary()
+        #expect(paster.pasted.isEmpty)
+        pass()
+        model.performPrimary()
+        #expect(paster.pasted == [safari] && clipboard.writes == [.text("Answer")])
+        #expect(ai.requests.count == 1 && storedTrust == .trusted)
+    }
+
+    @Test func oneCharacterIsSingular() throws {
+        trust(.trusted)
+        reader.select("x")
+        #expect(try open().sentLine?.contains("): 1 character selected in Safari, starting “x”.") == true)
+    }
+
+    @Test func aTrustedPromptWithoutAKeySendsOnlyOnReturn() throws {
+        trust(.trusted)
+        keys.key = nil
+        let run = try open()
+        #expect(run.phase == .review && run.needsAPIKey && ai.requests.isEmpty)
+        #expect(run.saveAPIKey("new"))
+        #expect(run.phase == .review && ids(run).first == "send" && run.reviewNote == nil && ai.requests.isEmpty)
+        pass()
+        run.perform(command: "model:claude-haiku-5-5")
+        pass()
+        #expect(run.phase == .review && ai.requests.isEmpty)
+        model.performPrimary()
+        #expect(ai.requests.map(\.model) == ["claude-haiku-5-5"] && run.sentLine == nil)
+    }
+
+    @Test func aTrustedPromptWithNothingToSendSendsNothing() throws {
+        trust(.trusted)
+        reader.select(String(repeating: "a", count: AIPromptRequest.textLimit + 1))
+        #expect(try open().phase == .blocked(.tooLong(count: 12_001, source: .selection)))
+        model.pop()
+        permission.isGranted = false
+        #expect(try open().phase == .blocked(.noPermission))
+        #expect(ai.requests.isEmpty)
+    }
+
+    @Test func withCutAndRunInFrontATrustedPromptIsReviewed() throws {
+        trust(.trusted)
+        active.isActive = true
+        let run = try open()
+        #expect(run.phase == .review && run.trust == .trusted && ai.requests.isEmpty)
+        #expect(run.reviewNote == "Cut and Run was in front, so nothing was sent yet.")
+        #expect(ids(run).first == "send" && run.alternateAction == nil)
+        // The answer to the question is fixed for the run.
+        active.isActive = false
+        expectHeldSend(run)
+        #expect(run.sentLine == nil && run.reviewNote == nil && active.reads == 1)
+        model.pop()
+
+        active.isActive = true
+        reader.result = .failure(.noFocus)
+        clipboard.next = .text("copied")
+        let blocked = try open()
+        #expect(copiedSubtitle == "Review first: “copied” · 6 characters")
+        pass()
+        model.performPrimary()
+        #expect(blocked.phase == .review && blocked.preview?.text == "copied" && ai.requests.count == 1)
+    }
+
+    @Test func onlyATrustedPromptHasAReviewNote() throws {
+        active.isActive = true
+        #expect(try open().reviewNote == nil)
+        model.pop()
+        trust(.notAsked)
+        #expect(try open().reviewNote == nil)
+    }
+
+    // MARK: Copied text on a trusted prompt
+
+    @Test(arguments: [SelectionReadFailure.noFocus, .unsupported])
+    func copiedTextIsSentAtOnceWhenTheAppSharesNothing(_ failure: SelectionReadFailure) async throws {
+        trust(.trusted)
+        reader.result = .failure(failure)
+        clipboard.next = .text(" copied\n text ")
+        let run = try open()
+        #expect(copiedSubtitle == "Sends now: “copied text” · 14 characters" && clipboard.reads == 1)
+        // The row sends the text it shows, not a newer copy.
+        clipboard.next = .text("newer")
+        model.performPrimary()
+        #expect(ai.requests.isEmpty)
+        pass()
+        model.performPrimary()
+        #expect(run.phase == .waiting && run.preview?.text == " copied\n text " && clipboard.reads == 1)
+        #expect(ai.requests == [try #require(run.preview?.request)])
+        #expect(run.sentLine?.hasSuffix("): 14 characters of copied text, starting “copied text”.") == true)
+        await run.streamTask?.value
+        #expect(titles(run) == ["Paste to Safari", "Copy Answer"])
+    }
+
+    @Test func copiedTextWithoutAKeyIsReviewed() throws {
+        trust(.trusted)
+        keys.key = nil
+        reader.result = .failure(.noFocus)
+        clipboard.next = .text("copied")
+        let run = try open()
+        pass()
+        model.performPrimary()
+        #expect(run.phase == .review && run.needsAPIKey && run.preview?.text == "copied" && ai.requests.isEmpty)
+    }
+
+    private func expectCopiedTextIsReviewed(_ problem: AIPromptInputProblem) throws {
+        clipboard.next = .text("copied")
+        let run = try open()
+        #expect(run.phase == .blocked(problem))
+        #expect(copiedSubtitle == "Review first: “copied” · 6 characters")
+        let reads = clipboard.reads
+        clipboard.next = .text("newer")
+        pass()
+        run.perform(command: AIPromptCommand.useClipboard)
+        #expect(run.phase == .review && run.preview?.text == "copied" && clipboard.reads == reads)
+        #expect(ids(run).first == "send" && ai.requests.isEmpty)
+        model.pop()
+    }
+
+    @Test func copiedTextIsReviewedAfterEveryOtherProblem() throws {
+        trust(.trusted)
+        reader.result = .failure(.empty)
+        try expectCopiedTextIsReviewed(.empty)
+        reader.result = .failure(.noAnswer)
+        try expectCopiedTextIsReviewed(.noAnswer)
+        reader.select(String(repeating: "a", count: AIPromptRequest.textLimit + 1))
+        try expectCopiedTextIsReviewed(.tooLong(count: 12_001, source: .selection))
+        permission.isGranted = false
+        try expectCopiedTextIsReviewed(.noPermission)
+        frontApps.current = nil
+        try expectCopiedTextIsReviewed(.noApp)
+    }
+
+    @Test func theClipboardIsNotReadBeforeTheRowIsChosen() throws {
+        clipboard.next = .text("secret")
+        for (choice, failure) in [
+            (AIPromptTrust.trusted, SelectionReadFailure.secureField), (.review, .noFocus), (.notAsked, .noFocus),
+        ] {
+            trust(choice)
+            reader.result = .failure(failure)
+            let reads = clipboard.reads
+            let run = try open()
+            #expect(copiedSubtitle == "Nothing is sent yet" && clipboard.reads == reads)
+            pass()
+            model.performPrimary()
+            #expect(run.phase == .review && clipboard.reads == reads + 1 && ai.requests.isEmpty)
+            model.pop()
+        }
+    }
+
+    @Test func copiedTextThatCannotBeUsedIsNotShown() throws {
+        trust(.trusted)
+        reader.result = .failure(.noFocus)
+        for payload in [nil, .text(" \n"), .text(String(repeating: "b", count: 12_001))] as [ClipPayload?] {
+            clipboard.next = payload
+            let run = try open()
+            #expect(copiedSubtitle == "Nothing is sent yet")
+            // Text copied since then was not shown, so it is reviewed.
+            clipboard.next = .text("later")
+            pass()
+            model.performPrimary()
+            #expect(run.phase == .review && run.preview?.text == "later" && ai.requests.isEmpty)
+            model.pop()
+        }
+    }
+
+    // MARK: Try Again
+
+    @Test(arguments: [false, true])
+    func tryAgainSendsTheSameRequest(stopped: Bool) async throws {
+        trust(.trusted)
+        ai.enqueue([.text("Part")], error: stopped ? nil : .overloaded, hold: stopped)
+        let run = try open()
+        if stopped {
+            await waitUntil { run.phase == .streaming }
+            run.perform(command: AIPromptCommand.stop)
+        } else {
+            await run.streamTask?.value
+        }
+        #expect(ids(run) == ["retry", "cancel"] && titles(run).first == "Try Again" && run.answer == "Part")
+        model.performPrimary()
+        pass(0.5)
+        run.perform(command: AIPromptCommand.review)
+        model.performPrimary()
+        #expect(ai.requests.count == 1)
+        pass(0.5)
+        run.perform(command: AIPromptCommand.review)
+        #expect(ai.requests.count == 1 && ids(run).first == "retry")
+        model.performPrimary()
+        #expect(run.phase == .waiting && run.answer.isEmpty && run.sentLine != nil)
+        #expect(ai.requests.count == 2 && ai.requests[0] == ai.requests[1])
+        await run.streamTask?.value
+        #expect(run.phase == .done)
+    }
+
+    @Test func tryAgainChecksTheKey() async throws {
+        trust(.trusted)
+        ai.enqueue([], error: .overloaded)
+        let run = try open()
+        await run.streamTask?.value
+        keys.key = nil
+        pass()
+        model.performPrimary()
+        #expect(run.phase == .review && run.needsAPIKey && ai.requests.count == 1)
+    }
+
+    // MARK: Return while the request runs
+
+    @Test func returnDuringTheRequestDoesNothingAndHoldsThePaste() async throws {
+        trust(.trusted)
+        ai.enqueue([], hold: true)
+        let run = try open()
+        pass(5)
+        model.performPrimary()
+        model.performAlternate()
+        #expect(run.phase == .waiting && ai.requests.count == 1 && !ai.heldTerminated)
+        ai.finishHeld(with: [.text("Hello"), .finished(.endTurn)])
+        await waitUntil { run.phase == .done }
+        model.performPrimary()
+        model.performAlternate()
+        pass(0.99)
+        model.performPrimary()
+        #expect(paster.pasted.isEmpty && clipboard.writes.isEmpty)
+        pass(0.01)
+        model.performPrimary()
+        #expect(paster.pasted == [safari])
+    }
+
+    @Test(arguments: [false, true])
+    func returnWhileStreamingHoldsPasteAndCopy(alternate: Bool) async throws {
+        trust(.trusted)
+        ai.enqueue([.text("Hel")], hold: true)
+        let run = try open()
+        await waitUntil { run.phase == .streaming }
+        pass(5)
+        alternate ? model.performAlternate() : model.performPrimary()
+        #expect(run.phase == .streaming && run.answer == "Hel" && ai.requests.count == 1 && dismissals == 0)
+        ai.finishHeld(with: [.text("lo"), .finished(.endTurn)])
+        await waitUntil { run.phase == .done }
+        model.performAlternate()
+        #expect(clipboard.writes.isEmpty)
+        pass()
+        model.performAlternate()
+        #expect(clipboard.writes == [.text("Hello")] && paster.pasted.isEmpty)
+    }
+
+    @Test func withoutAPressTheAnswerCanBeUsedAtOnce() async throws {
+        trust(.trusted)
+        ai.enqueue([.text("Hello")], hold: true)
+        let run = try open()
+        await waitUntil { run.phase == .streaming }
+        pass()
+        ai.finishHeld(with: [.finished(.endTurn)])
+        await waitUntil { run.phase == .done }
+        model.performPrimary()
+        #expect(paster.pasted == [safari])
+    }
+
+    // MARK: Prompt hotkey
+
+    @Test func theRunScreenIsFoundBelowThePastePrompt() async throws {
+        #expect(!model.isShowing(prompt: prompt.id))
+        let run = try await finish()
+        #expect(model.isShowing(prompt: prompt.id) && !model.isShowing(prompt: AIPromptLibrary.builtIns[1].id))
+        permission.isGranted = false
+        pass()
+        model.performPrimary()
+        #expect(model.top is PasteAccessScreenModel && run.phase == .done)
+        #expect(model.isShowing(prompt: prompt.id))
+        model.panelDidHide()
+        #expect(!model.isShowing(prompt: prompt.id))
     }
 
     // MARK: Keys and preview

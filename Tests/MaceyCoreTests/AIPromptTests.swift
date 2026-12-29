@@ -65,7 +65,64 @@ struct AIPromptTests {
         )
     }
 
+    // MARK: Trust
+
+    @Test func trustIsAnOptionalFlag() throws {
+        #expect(AIPromptTrust.choices == [.trusted, .review])
+        #expect(AIPromptTrust.choices.map(\.title) == ["Trust", "Review Every Time"])
+        #expect(AIPromptTrust.notAsked.title == "Ask on First Run")
+        #expect(AIPromptLibrary.builtIns.allSatisfy { $0.trust == .notAsked })
+        for (trust, flag) in [(AIPromptTrust.notAsked, Bool?.none), (.trusted, true), (.review, false)] {
+            var changed = prompt(" One ")
+            changed.trust = trust
+            #expect(changed.trusted == flag && changed.trust == trust && changed.normalized().trusted == flag)
+        }
+    }
+
+    @Test func trustIsReadAndWritten() throws {
+        let id = UUID()
+        func library(_ field: String) throws -> AIPromptLibrary {
+            let json = #"{"version":1,"prompts":[{"id":"\#(id.uuidString)","name":"A","instruction":"B","modifiedAt":0\#(field)}]}"#
+            return try JSONDecoder().decode(AIPromptLibrary.self, from: Data(json.utf8))
+        }
+        #expect(try library("").prompts.map(\.trust) == [.notAsked])
+        #expect(try library(#","trusted":null"#).prompts.map(\.trust) == [.notAsked])
+        #expect(try library(#","trusted":true"#).prompts.map(\.trust) == [.trusted])
+        #expect(try library(#","trusted":false"#).prompts.map(\.trust) == [.review])
+
+        for trust in [AIPromptTrust.notAsked, .trusted, .review] {
+            var changed = try library("")
+            let found = changed.setTrust(trust, for: id)
+            #expect(found && changed.prompt(id: id)?.trust == trust)
+            let data = try JSONEncoder().encode(changed)
+            #expect(try JSONDecoder().decode(AIPromptLibrary.self, from: data) == changed)
+            #expect(changed.version == 1)
+        }
+    }
+
+    @Test func setTrustNeedsThePromptAndARestoredOneIsNotAsked() {
+        var library = AIPromptLibrary()
+        let id = AIPromptLibrary.builtIns[0].id
+        let unknown = library.setTrust(.trusted, for: UUID())
+        #expect(!unknown && library == AIPromptLibrary())
+        let known = library.setTrust(.trusted, for: id)
+        #expect(known)
+        #expect(library.prompts.map(\.trust) == [.trusted, .notAsked, .notAsked])
+        library.remove(id: id)
+        library.restoreBuiltIns()
+        #expect(library.prompt(id: id)?.trust == .notAsked)
+    }
+
     // MARK: Request
+
+    @Test func excerptIsOneShortLine() {
+        #expect(AIPromptRequest.excerpt("  one\n\n two\t three \r\n") == "one two three")
+        #expect(AIPromptRequest.excerpt(" \n") == "")
+        let sixty = String(repeating: "é", count: 60)
+        #expect(AIPromptRequest.excerpt(sixty) == sixty)
+        #expect(AIPromptRequest.excerpt(sixty + "x") == sixty + "…")
+        #expect(AIPromptRequest.excerpt("abcdef", limit: 3) == "abc…")
+    }
 
     @Test func messageHoldsTheTextVerbatim() {
         #expect(

@@ -46,6 +46,7 @@ public final class SettingsModel {
     private let loginItem: (any LoginItemControlling)?
     let usage: UsageStore?
     let scripts: ScriptStore?
+    private let prompts: AIPromptStore?
     let windowSettings: WindowSettings?
     let pasteSettings: PasteSettings?
     @ObservationIgnored private let updater: (any AppUpdating)?
@@ -89,6 +90,7 @@ public final class SettingsModel {
         defaults: UserDefaults = .standard,
         preferences: LauncherPreferencesStore? = nil,
         scripts: ScriptStore? = nil,
+        prompts: AIPromptStore? = nil,
         loginItem: (any LoginItemControlling)? = nil,
         usage: UsageStore? = nil,
         windowSettings: WindowSettings? = nil,
@@ -105,6 +107,7 @@ public final class SettingsModel {
         self.appVersion = appVersion
         self.preferences = preferences
         self.scripts = scripts
+        self.prompts = prompts
         self.hotKeys = hotKeys
         self.clipboardStore = clipboardStore
         self.snippetStore = snippetStore
@@ -509,6 +512,26 @@ public final class SettingsModel {
         }
     }
 
+    // MARK: AI prompts
+
+    /// By name.
+    public var promptRows: [AIPrompt] {
+        prompts?.library.matches(query: "") ?? []
+    }
+
+    /// True when the saved prompts could not be read, so no choice can be saved.
+    public var promptsReadOnly: Bool {
+        prompts?.isReadOnly ?? false
+    }
+
+    public private(set) var promptNotice: String?
+
+    /// `.notAsked` is a state, not a choice, and does nothing.
+    public func setPromptTrust(_ trust: AIPromptTrust, for id: UUID) {
+        guard trust != .notAsked, let prompts else { return }
+        promptNotice = prompts.setTrust(trust, for: id) ? nil : AIPromptsScreenModel.trustFailedNotice
+    }
+
     // MARK: Ask AI
 
     public var selectedModelID: String {
@@ -542,6 +565,7 @@ public final class SettingsModel {
         loginStatus = loginItem?.status ?? .unknown
         loginNotice = nil
         clipboardImageTextNotice = nil
+        promptNotice = nil
         hasAPIKey = keys.load() != nil
         accessibilityGranted = permission.isGranted
         systemBindings = systemShortcuts.enabledShortcuts()

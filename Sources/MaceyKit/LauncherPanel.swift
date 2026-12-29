@@ -91,6 +91,13 @@ public final class PanelController {
         }
     }
 
+    /// Runs the prompt, or does nothing when the panel already shows its run screen, so that pressing the
+    /// hotkey again neither starts over nor sends twice.
+    func run(prompt id: UUID) {
+        guard !panel.isVisible || !model.isShowing(prompt: id) else { return }
+        show(screen: .aiPromptRun, query: id.uuidString)
+    }
+
     /// Shows the panel on the root, or on `screen` with `query`; also moves an already visible panel there.
     public func show(screen: ScreenID? = nil, query: String = "") {
         model.prepareForShow(opening: screen, query: query)

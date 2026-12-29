@@ -52,7 +52,9 @@ public final class HotKeySettings {
     public private(set) var appActions: [HotKeyAction] = []
     /// The scripts in the chosen folder.
     public private(set) var scriptActions: [HotKeyAction] = []
-    /// Called after every `updateApps` and `updateScripts`.
+    /// The saved AI prompts.
+    public private(set) var promptActions: [HotKeyAction] = []
+    /// Called after every `updateApps`, `updateScripts` and `updatePrompts`.
     @ObservationIgnored public var onAppsChanged: (@MainActor () -> Void)?
     private var stored: [HotKeyAction: Stored] = [:]
     /// The keys in effect.
@@ -94,11 +96,22 @@ public final class HotKeySettings {
             guard action.defaultsKey == key else { continue }
             stored[action] = Self.storedValue(for: action, in: defaults)
         }
+        // And for AI prompts, which may be missing from the library.
+        let keyPrefix = "hotkeys."
+        for key in defaults.dictionaryRepresentation().keys.sorted() where key.hasPrefix(keyPrefix) {
+            guard let action = ConfigurationBackup.promptAction(String(key.dropFirst(keyPrefix.count))) else { continue }
+            stored[action] = Self.storedValue(for: action, in: defaults)
+        }
         resolve()
     }
 
     public func action(id: String) -> HotKeyAction? {
-        HotKeyAction.command(id: id) ?? appActions.first { $0.id == id } ?? scriptActions.first { $0.id == id }
+        liveActions.first { $0.id == id }
+    }
+
+    /// Every action that can be registered.
+    private var liveActions: [HotKeyAction] {
+        HotKeyAction.allCases + appActions + scriptActions + promptActions
     }
 
     /// Scripts with a recorded hotkey that are not in the chosen folder. Their keys stay reserved but are not registered.
@@ -106,6 +119,14 @@ public final class HotKeySettings {
         let active = Set(scriptActions)
         return stored.compactMap { action, value in
             guard action.scriptURL != nil, !active.contains(action), case .custom = value else { return nil }
+            return action
+        }.sorted { $0.id < $1.id }
+    }
+
+    /// AI prompts with a recorded hotkey that are not in the library. Their keys stay reserved but are not registered.
+    public var absentPromptActions: [HotKeyAction] {
+        stored.compactMap { action, value in
+            guard action.promptID != nil, isAbsent(action), case .custom = value else { return nil }
             return action
         }.sorted { $0.id < $1.id }
     }
@@ -125,7 +146,19 @@ public final class HotKeySettings {
     public func updateScripts(_ actions: [HotKeyAction]) {
         let previous = Set(scriptActions)
         scriptActions = actions.filter { $0.scriptURL != nil }
-        for action in scriptActions {
+        liveActionsChanged(scriptActions, previous: previous)
+    }
+
+    /// Replaces the live AI prompts. Actions that are not prompts are dropped.
+    public func updatePrompts(_ actions: [HotKeyAction]) {
+        let previous = Set(promptActions)
+        promptActions = actions.filter { $0.promptID != nil }
+        liveActionsChanged(promptActions, previous: previous)
+    }
+
+    /// Takes over the titles of `actions` and the stored keys of those that are new.
+    private func liveActionsChanged(_ actions: [HotKeyAction], previous: Set<HotKeyAction>) {
+        for action in actions {
             // Assigning to an existing key would keep the old action and its title, so remove it first.
             let value = stored.removeValue(forKey: action)
             if !previous.contains(action) {
@@ -188,7 +221,7 @@ public final class HotKeySettings {
     /// key and no live registration, unless suspended.
     public func refresh() {
         guard !storedSuspended else { return }
-        let live = HotKeyAction.allCases + appActions + scriptActions
+        let live = liveActions
         let active = Set(live)
         registrations = registrations.filter { active.contains($0.key) && hotKeys[$0.key] == $0.value.hotKey }
         for action in live where registrations[action] == nil {
@@ -200,10 +233,11 @@ public final class HotKeySettings {
 
     /// Gives `action` a new hotkey, or removes it with nil. `replacing` takes the key from the command
     /// that holds it, never from the launcher. Only `.assigned` changes what is stored.
-    /// An absent script can only have its hotkey removed.
+    /// An absent script or AI prompt can only have its hotkey removed.
     @discardableResult
     public func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) -> HotKeyAssignment {
-        guard self.action(id: action.id) != nil || (hotKey == nil && absentScriptActions.contains(action)) else {
+        let isLive = self.action(id: action.id) != nil
+        guard isLive || (hotKey == nil && (absentScriptActions + absentPromptActions).contains(action)) else {
             return .refused
         }
         guard let hotKey else {
@@ -311,7 +345,7 @@ public final class HotKeySettings {
         let resolved = resolve(updated)
         let retainedUnavailable = unavailable.filter { resolved[$0] == hotKeys[$0] }
         var staged: [HotKeyAction: Registration] = [:]
-        for action in HotKeyAction.allCases + appActions + scriptActions where !retainedUnavailable.contains(action) {
+        for action in liveActions where !retainedUnavailable.contains(action) {
             guard let key = resolved[action] else { continue }
             guard let registration = registrations.values.first(where: { $0.hotKey == key }) ?? registerKey(key)
             else { throw ConfigurationBackup.Failure.refused }
@@ -388,10 +422,11 @@ public final class HotKeySettings {
         hotKeys = resolved
     }
 
-    /// Whether `action` is an app or script that is not in the live lists.
+    /// Whether `action` is an app, script or AI prompt that is not in the live lists.
     private func isAbsent(_ action: HotKeyAction) -> Bool {
         (action.appURL != nil && !appActions.contains(action))
             || (action.scriptURL != nil && !scriptActions.contains(action))
+            || (action.promptID != nil && !promptActions.contains(action))
     }
 
     private func resolve(_ stored: [HotKeyAction: Stored]) -> [HotKeyAction: HotKey] {
@@ -403,7 +438,7 @@ public final class HotKeySettings {
         }
 
         let absent = stored.keys.filter(isAbsent).sorted { $0.id < $1.id }
-        let commands = HotKeyAction.allCases.filter { $0 != .launcher } + appActions + scriptActions + absent
+        let commands = liveActions.filter { $0 != .launcher } + absent
         for action in [.launcher] + commands {
             if case .custom(let hotKey) = stored[action] {
                 give(hotKey, to: action)

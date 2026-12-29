@@ -62,9 +62,18 @@ struct ConfigurationBackup: Codable, Equatable, Sendable {
         return .script(url: url, title: url.deletingPathExtension().lastPathComponent)
     }
 
-    /// The action a hotkey may belong to. Scripts can have a hotkey but no alias, favorite or hidden state.
+    static func promptAction(_ id: String) -> HotKeyAction? {
+        let prefix = "prompt:"
+        guard id.hasPrefix(prefix), let uuid = UUID(uuidString: String(id.dropFirst(prefix.count))) else { return nil }
+        let action = HotKeyAction.prompt(id: uuid, title: "AI Prompt")
+        // Only the spelling the app writes, so that one prompt cannot appear under two ids.
+        return action.id == id ? action : nil
+    }
+
+    /// The action a hotkey may belong to. Scripts and AI prompts can have a hotkey but no alias, favorite or
+    /// hidden state.
     static func hotKeyAction(_ id: String) -> HotKeyAction? {
-        action(id) ?? scriptAction(id)
+        action(id) ?? scriptAction(id) ?? promptAction(id)
     }
 
     @MainActor
