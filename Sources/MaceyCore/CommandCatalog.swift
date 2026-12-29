@@ -134,6 +134,20 @@ public enum CommandCatalog {
         usableAsFallback: false
     )
 
+    /// Found by search, not listed when empty.
+    public static let aiPrompts = CommandDescriptor(
+        id: "macey.ai-prompts",
+        title: "AI Prompts",
+        subtitle: "Run a saved prompt on selected text",
+        alias: "pr",
+        symbol: AIPrompt.symbol,
+        tintHex: "#8a3f9c",
+        target: .screen(.aiPrompts),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
     public static let windowManagement = CommandDescriptor(
         id: "macey.window-management",
         title: "Window Management",
@@ -264,7 +278,7 @@ public enum CommandCatalog {
     )
 
     public static let all: [CommandDescriptor] = [clipboardHistory] + pasteSequence + [
-        snippets, askAI, windowManagement, switchWindows, savedLayouts,
+        snippets, askAI, aiPrompts, windowManagement, switchWindows, savedLayouts,
     ]
         + windowLayouts + phase1 + [browseFolders, settings] + systemCommands + [scriptCommands]
 

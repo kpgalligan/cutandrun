@@ -59,7 +59,8 @@ struct SnippetEditorView: View {
                 model: model,
                 text: editor.body,
                 wantsFocus: !model.actionsVisible && editor.focus == .body,
-                onChange: { editor.body = $0 }
+                onChange: { editor.body = $0 },
+                onFocus: { editor.didTakeFocus(.body) }
             )
             .padding(.vertical, Theme.snippetBoxPaddingVertical)
             .padding(.horizontal, Theme.snippetBoxPaddingHorizontal)
@@ -100,6 +101,7 @@ struct SnippetEditorView: View {
                 placeholder: placeholder,
                 fontSize: Theme.snippetDetailFontSize,
                 wantsFocus: !model.actionsVisible && editor.focus == focus,
+                onFocus: { editor.didTakeFocus(focus) },
                 onChange: onChange,
                 onSubmit: { model.performPrimary() }
             )

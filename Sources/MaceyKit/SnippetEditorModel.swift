@@ -154,7 +154,18 @@ public final class SnippetEditorModel: ScreenModel {
     }
 
     public var shortcuts: [ScreenShortcut] {
-        [ScreenShortcut(key: "s", title: "Save", action: command(SnippetCommand.save, "Save Snippet"))]
+        [ScreenShortcut(
+            key: "s", title: "Save", action: command(SnippetCommand.save, "Save Snippet"), showsHint: !showsPrimaryHint
+        )]
+    }
+
+    public var showsPrimaryHint: Bool {
+        focus != .body
+    }
+
+    /// A field took the keyboard, by a click or from the model.
+    func didTakeFocus(_ field: SnippetEditorFocus) {
+        if focus != field { focus = field }
     }
 
     public func moveSelection(by delta: Int) {}

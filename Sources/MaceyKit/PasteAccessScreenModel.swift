@@ -10,12 +10,16 @@ public protocol PasteSource: AnyObject {
     func copySelection()
     /// As `copySelection()`, without formatting when `plainText` is true.
     func copySelection(plainText: Bool)
+    /// What the prompt's Open Accessibility Settings row says happens next.
+    var settingsSubtitle: String { get }
 }
 
 extension PasteSource {
     public func copySelection(plainText: Bool) {
         copySelection()
     }
+
+    public var settingsSubtitle: String { "Then paste again" }
 }
 
 /// `.screenCommand` and `.dismissingCommand` ids the paste prompt handles.
@@ -64,7 +68,7 @@ public final class PasteAccessScreenModel: ScreenModel {
             Self.option(
                 PasteAccessCommand.openSettings,
                 title: "Open Accessibility Settings",
-                subtitle: "Then paste again",
+                subtitle: source.settingsSubtitle,
                 symbol: "gearshape",
                 effect: .dismissingCommand(PasteAccessCommand.openSettings)
             ),

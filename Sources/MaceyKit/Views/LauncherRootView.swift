@@ -109,6 +109,12 @@ struct LauncherRootView: View {
             PasteAccessView(model: model, screen: pasteAccess)
         } else if let clipDeletion = model.top as? ClipDeletionScreenModel {
             ClipDeletionView(model: model, screen: clipDeletion)
+        } else if let prompts = model.top as? AIPromptsScreenModel {
+            AIPromptsView(model: model, screen: prompts)
+        } else if let promptEditor = model.top as? AIPromptEditorModel {
+            AIPromptEditorView(model: model, editor: promptEditor)
+        } else if let promptRun = model.top as? AIPromptRunModel {
+            AIPromptRunView(model: model, screen: promptRun)
         }
     }
 

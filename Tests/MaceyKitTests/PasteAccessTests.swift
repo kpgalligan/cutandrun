@@ -46,6 +46,19 @@ struct PasteAccessTests {
         }
     }
 
+    @Observable
+    final class WarningSource: ScreenModel, PasteSource {
+        let title = "Source"
+        let placeholder = ""
+        var query = ""
+        var selectedResult: SearchResult? { nil }
+        let target: FrontApp? = FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 42)
+        let settingsSubtitle = "Closes it"
+
+        func moveSelection(by delta: Int) {}
+        func copySelection() {}
+    }
+
     let safari = FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 42)
     let defaults = UserDefaults(suiteName: "MaceyPasteTests-\(UUID().uuidString)")!
     let permission = FakePermission(granted: false)
@@ -123,6 +136,11 @@ struct PasteAccessTests {
         prompt.query = "typed"
         #expect(prompt.query.isEmpty)
         #expect(prompt.selection == 1)
+    }
+
+    @Test func settingsSubtitleComesFromTheSource() throws {
+        #expect(try #require(make(source)).results[0].subtitle == "Then paste again")
+        #expect(try #require(make(WarningSource())).results[0].subtitle == "Closes it")
     }
 
     @Test func openSettingsRequestsAndOpens() throws {

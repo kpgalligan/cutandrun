@@ -13,7 +13,7 @@
 
 [Raycast](https://www.raycast.com) is the yardstick, and the repo has a [feature-by-feature comparison](docs/raycast-comparison.md). The goal isn't to replicate all of it. Cut and Run will more likely end up as a smaller app with more specific customizations. It will be open source, with no mix of free and pro features.
 
-Clipboard history has been the focus so far. Next up is AI prompts that work on selected text.
+Clipboard history has been the focus so far.
 
 ## What works today
 
@@ -25,6 +25,7 @@ Clipboard history has been the focus so far. Next up is AI prompts that work on 
 - **Calculator:** arithmetic, percentages, and unit and time zone conversions as you type.
 - **Script commands:** run your own shell scripts, including ones with Raycast metadata.
 - **Ask AI:** ask Claude a question and follow up in the same panel, using your own Anthropic API key.
+- **AI prompts:** select text in another app and run a saved prompt on it, such as Fix Spelling and Grammar. You see the whole request before it is sent, then replace the selection or copy the answer. Edit the built-in prompts or add your own.
 
 Clipboard history, snippet keyword expansion and the default window hotkeys are off until you turn them on in Settings.
 
@@ -42,7 +43,7 @@ To check yourself, choose **Check for Updates…** in the menu bar menu. To stop
 
 ### Accessibility permission
 
-Pasting into other apps, expanding snippets and controlling windows need Accessibility access, under System Settings > Privacy & Security.
+Pasting into other apps, reading selected text, expanding snippets and controlling windows need Accessibility access, under System Settings > Privacy & Security.
 
 ## Build and run
 

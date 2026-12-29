@@ -499,6 +499,15 @@ struct SnippetScreenTests {
         #expect(model.stack.count == 2)
     }
 
+    @Test func returnIsNotShownAsSaveWhileItAddsALine() {
+        let editor = SnippetEditorModel(snippetID: nil, store: store) { _ in }
+        for field in SnippetEditorFocus.allCases {
+            editor.didTakeFocus(field)
+            #expect(editor.focus == field && editor.showsPrimaryHint == (field != .body))
+            #expect(editor.shortcuts.map(\.showsHint) == [field == .body])
+        }
+    }
+
     @Test func prepareForShowCallsOnShow() {
         model.prepareForShow()
         #expect(showCounter.count == 1)

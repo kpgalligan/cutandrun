@@ -119,6 +119,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         expander.refresh()
         snippetExpander = expander
+        let promptStore = AIPromptStore()
+        let selectionReader = SystemSelectionReader()
         let scripts = ScriptStore()
         let scriptRuns = ScriptRunCenter(runner: ScriptRunner())
         self.scriptRuns = scriptRuns
@@ -157,6 +159,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             hotKeys?.updateScripts(scripts.entries.map(\.hotKeyAction))
             scriptRuns?.prune(keeping: Set(scripts.entries.map(\.id)))
         }
+        promptStore.onChange = { [weak root] in root?.updatePromptResults($0) }
+        root.updatePromptResults(promptStore.rootResults)
         preferences.onChange = { [weak root] in root?.preferencesDidChange() }
         root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }
         weak var weakModel: LauncherModel?
@@ -248,7 +252,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .directoryBrowser:
                 return DirectoryBrowserScreenModel(path: query, listing: directories)
             case .pasteAccess:
-                // The list or clip editor being pasted from is still on top here.
+                // The list, clip editor or AI prompt being pasted from is still on top here.
                 return PasteAccessScreenModel.make(
                     source: weakModel?.top, permission: permission, settings: pasteSettings,
                     plainText: query == PasteAccessScreenModel.plainTextQuery
@@ -257,6 +261,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             case .clipDeletion:
                 return ClipDeletionScreenModel.make(store: clipboardStore, onClose: { weakModel?.pop() })
+            case .aiPrompts:
+                return AIPromptsScreenModel(query: query, store: promptStore)
+            case .aiPromptEditor:
+                return AIPromptEditorModel(promptID: UUID(uuidString: query), store: promptStore) { savedID in
+                    guard let model = weakModel else { return }
+                    model.pop()
+                    if let savedID, let list = model.top as? AIPromptsScreenModel {
+                        list.select(id: savedID)
+                    }
+                }
+            case .aiPromptRun:
+                return AIPromptRunModel.make(
+                    query: query,
+                    store: promptStore,
+                    reader: selectionReader,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster,
+                    pasteSettings: pasteSettings,
+                    service: ai,
+                    keys: keys,
+                    capture: { [weak watcher] in watcher?.poll() },
+                    dismiss: { weakModel?.onDismiss?() },
+                    askForAccess: { weakModel?.push(.pasteAccess, query: "") },
+                    onClose: { weakModel?.pop() }
+                )
             default:
                 return nil
             }

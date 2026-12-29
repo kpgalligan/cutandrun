@@ -39,6 +39,9 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let directoryBrowser = ScreenID(rawValue: "macey.browse-folders")
     public static let pasteAccess = ScreenID(rawValue: "macey.paste-access")
     public static let clipDeletion = ScreenID(rawValue: "macey.clip-deletion")
+    public static let aiPrompts = ScreenID(rawValue: "macey.ai-prompts")
+    public static let aiPromptEditor = ScreenID(rawValue: "macey.ai-prompt-editor")
+    public static let aiPromptRun = ScreenID(rawValue: "macey.ai-prompt-run")
 }
 
 public enum SystemCommand: String, CaseIterable, Hashable, Sendable {

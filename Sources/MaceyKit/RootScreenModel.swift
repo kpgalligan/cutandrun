@@ -24,6 +24,7 @@ public final class RootScreenModel: ScreenModel {
     @ObservationIgnored private var evaluationDate: Date
     @ObservationIgnored private var apps: [AppEntry] = []
     @ObservationIgnored private var scriptResults: [SearchResult] = []
+    @ObservationIgnored private var promptResults: [SearchResult] = []
     @ObservationIgnored private var fileEntries: [FileEntry] = []
     @ObservationIgnored private var lookupGeneration = 0
 
@@ -119,10 +120,15 @@ public final class RootScreenModel: ScreenModel {
         recomputeKeepingSelection(catalogChanged: true)
     }
 
+    func updatePromptResults(_ rows: [SearchResult]) {
+        promptResults = rows
+        recomputeKeepingSelection(catalogChanged: true)
+    }
+
     private var search: RootSearch {
         RootSearch(
             apps: apps, commands: catalog, usage: usage.history,
-            preferences: preferences?.value ?? .init(), scriptResults: scriptResults
+            preferences: preferences?.value ?? .init(), scriptResults: scriptResults + promptResults
         )
     }
 

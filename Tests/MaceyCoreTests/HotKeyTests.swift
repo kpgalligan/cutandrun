@@ -68,10 +68,10 @@ struct HotKeyTests {
 
     @Test func actionsAreTheLauncherAndRootCommands() {
         let actions = HotKeyAction.allCases
-        #expect(actions.count == 33)
+        #expect(actions.count == 34)
         #expect(actions.first == .launcher)
-        #expect(Set(actions.map(\.id)).count == 33)
-        #expect(Set(actions.map(\.defaultsKey)).count == 33)
+        #expect(Set(actions.map(\.id)).count == 34)
+        #expect(Set(actions.map(\.defaultsKey)).count == 34)
         #expect(!actions.contains { $0.id == "macey.web-search" })
         #expect(actions.dropFirst().map(\.id) == CommandCatalog.all.filter(\.listedInRoot).map(\.id))
         #expect(HotKeyAction.launcher.target == nil)

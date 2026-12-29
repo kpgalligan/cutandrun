@@ -89,6 +89,19 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 
 `SlaudeAIService` streams through the `Anthropic` product of the `Slaude` package, pinned by revision because it has no tags. It is the only source file that imports `Anthropic`; everything else uses the `AIStreaming` protocol and `AIRequest`/`AIError` types. The API key comes only from the Keychain (`KeychainAPIKeyStore`), never the environment. Selectable models are in `AIModelCatalog` (`MaceyCore/AskAI.swift`).
 
+### AI prompts
+
+Three screens: `AIPromptsScreenModel` (`macey.ai-prompts`, the list), `AIPromptEditorModel` and `AIPromptRunModel`, which reads the selection, shows the request, sends it and pastes or copies the answer. `AIPromptRequest` (MaceyCore) builds the request, `AIPromptStore` keeps the prompts, and `SystemSelectionReader` is the only code that reads a selection.
+
+- Nothing is sent before `.review` was shown for `returnHold` and Return was pressed. `service.stream` gets `preview.request` itself. A changed model, prompt or text builds a new `preview` in `.review` and starts the hold again.
+- The hold also covers `.blocked`, the end of the stream and a refused paste: every command but Cancel and Stop does nothing for `returnHold`. So a command of the run screen must be a `.screenCommand`, never a `.dismissingCommand`, which would close the panel while it is held.
+- The message puts the user's text before the instruction and the fixed instructions, and the review shows it in that order: the text must be in view without scrolling.
+- The selection is read only in `AIPromptRunModel.make` and again in `paste`, never when the launcher opens, never from a secure field, and never cut. One read takes at most `SystemSelectionReader.budget` in total, with a timeout set on every element before each call.
+- Never read a selection with a synthetic Cmd C, and never set `AXEnhancedUserInterface` or `AXManualAccessibility` for it.
+- Selected text and answers are never logged, cached or written to disk, and an answer never enters `history.json`: it reaches the pasteboard only through `ClipboardAccess.write`, which marks it as Cut and Run's own write. Hiding the panel pops to the root, and `teardown()` drops both.
+- Return copies only for a reason the caption states (`copyInstead`, a read-only selection, a refused paste, no target), and the paste stays one step away. `copyInstead` itself changes only in `PasteAccessScreenModel` and Settings.
+- `prompts.json` is never written while `AIPromptStore.isReadOnly` (unreadable, or from a newer version). It may gain optional fields; a change of its shape raises `AIPromptLibrary.currentVersion`.
+
 ### Releases and updates
 
 A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests, signs, notarizes and releases a DMG with its Sparkle appcast. `docs/releasing.md` has the steps, the fixed names and the memory measurements.
@@ -102,7 +115,7 @@ A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests
 
 ### Persistence
 
-JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus `Images/` and the copied RTF and HTML in `Formats/`, snippets, saved window layouts); toggles, hotkeys and the chosen model in `UserDefaults`.
+JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus `Images/` and the copied RTF and HTML in `Formats/`, snippets, AI prompts, saved window layouts); toggles, hotkeys and the chosen model in `UserDefaults`.
 
 ## Tests
 

@@ -17,12 +17,12 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </style><body><main><section id="cut-and-run-vs-raycast-for-mac" class="level1">
 <header><p>MACOS &nbsp; / &nbsp; FEATURE REVIEW</p><h1>Cut and Run <span>vs.</span> Raycast</h1></header>
 <p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
-<p><strong>124 workflows reviewed</strong> · 23 present · 44 partial · 57 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, six workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
-<p>Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.</p>
-<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. All five are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
+<p><strong>124 workflows reviewed</strong> · 23 present · 46 partial · 55 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, eight workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
+<p>All six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments, back up the launcher and run a saved AI prompt on selected text. AI requests are still text only, with no files, images, tools or chat library.</p>
+<p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. All six are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
 
-<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. The first five priorities are done and the sixth is future work.</p>
+<p>The <strong>★</strong> marks 10 workflows behind these priorities. The examples are acceptance tests. All six priorities are done.</p>
 <table>
 <thead>
 <tr>
@@ -59,7 +59,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>6</td>
-<td><a href="#quick-ai-and-conversations">Reuse AI prompts</a></td>
+<td><a href="#quick-ai-and-conversations">Reuse AI prompts</a> (done)</td>
 <td>Choose selected text, inspect what will be sent and run a saved rewrite prompt.</td>
 </tr>
 </tbody>
@@ -74,7 +74,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 33 catalog entries include 17 layouts, nine screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses. With those changes, 870 Swift tests passed in 49 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 34 catalog entries include 17 layouts, ten screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text. With those changes, 938 Swift tests passed in 54 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -164,8 +164,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tr>
 <td><a href="#quick-ai-and-conversations">Quick AI and conversations</a></td>
 <td style="text-align: right;">1</td>
-<td style="text-align: right;">2</td>
-<td style="text-align: right;">5</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td><a href="#ai-providers-and-cost-controls">AI providers and cost controls</a></td>
@@ -194,8 +194,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <tr>
 <td><strong>All workflows</strong></td>
 <td style="text-align: right;"><strong>23</strong></td>
-<td style="text-align: right;"><strong>44</strong></td>
-<td style="text-align: right;"><strong>57</strong></td>
+<td style="text-align: right;"><strong>46</strong></td>
+<td style="text-align: right;"><strong>55</strong></td>
 </tr>
 </tbody>
 </table>
@@ -1089,7 +1089,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <section id="quick-ai-and-conversations" class="level2 area">
 <h2>Quick AI and conversations</h2>
 <p><strong>Raycast</strong> · <a href="https://manual.raycast.com/ai/quick-ai">Quick AI</a> · <a href="https://manual.raycast.com/ai/ai-chat">AI chat</a> · <a href="https://manual.raycast.com/ai/screen-awareness">Screen awareness</a> · <a href="https://manual.raycast.com/ai/ai-commands">AI commands</a> · <a href="https://manual.raycast.com/ai/dictation">Dictation</a> · <a href="https://manual.raycast.com/ai/raycast-ai-privacy-security">AI privacy</a></p>
-<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/AskAI.swift">AskAI</a> · <a href="../Sources/MaceyKit/AskAIScreenModel.swift">AskAIScreenModel</a> · <a href="../Sources/MaceyKit/Views/AnswerView.swift">AnswerView</a> · <a href="../Sources/MaceyKit/SlaudeAIService.swift">SlaudeAIService</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyKitTests/AskAIScreenModelTests.swift">AskAIScreenModelTests</a> · <a href="../Sources/MaceyKit/APIKeyStore.swift">APIKeyStore</a></p>
+<p><strong>Cut and Run</strong> · <a href="../Sources/MaceyCore/AskAI.swift">AskAI</a> · <a href="../Sources/MaceyKit/AskAIScreenModel.swift">AskAIScreenModel</a> · <a href="../Sources/MaceyKit/Views/AnswerView.swift">AnswerView</a> · <a href="../Sources/MaceyKit/SlaudeAIService.swift">SlaudeAIService</a> · <a href="../Sources/MaceyKit/LauncherModel.swift">LauncherModel</a> · <a href="../Tests/MaceyKitTests/AskAIScreenModelTests.swift">AskAIScreenModelTests</a> · <a href="../Sources/MaceyKit/APIKeyStore.swift">APIKeyStore</a> · <a href="../Sources/MaceyCore/AIPrompts.swift">AIPrompts</a> · <a href="../Sources/MaceyKit/AIPromptRunModel.swift">AIPromptRunModel</a> · <a href="../Sources/MaceyKit/SelectionReader.swift">SelectionReader</a> · <a href="../Tests/MaceyKitTests/AIPromptRunTests.swift">AIPromptRunTests</a></p>
 <table>
 <thead>
 <tr>
@@ -1113,7 +1113,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Pro</td>
 <td>Paste back or copy, copy code, change wrapping and regenerate a successful turn with the same or a different model.</td>
-<td>Answers and individual code blocks can be copied. No paste-back preference, wrap control or explicit regeneration of a completed answer.</td>
+<td>Answers and individual code blocks can be copied. The answer of a saved prompt can also replace the selection or be pasted at the cursor, as plain text. No paste-back from Ask AI, wrap control or explicit regeneration of a completed answer.</td>
 </tr>
 <tr>
 <td>Continue a conversation</td>
@@ -1138,17 +1138,17 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>★ Attach context</td>
-<td><b class="Missing">Missing</b></td>
+<td><b class="Partial">Partial</b></td>
 <td>Pro</td>
 <td>Add files, images, clipboard items, notes or browser tabs. Inspect captured selection, controls and window contents before sending.</td>
-<td>Requests accept text only. The app knows the prior front app for pasting and layouts but does not send its selection or screen to AI.</td>
+<td>A saved prompt takes the text selected in the front app, or the text you copied last, and shows the whole request before it is sent. This needs Accessibility, stops at 12,000 characters and never reads password fields. Some apps do not share their selection. No files, images, notes, browser tabs or window contents, and Ask AI takes only what you type.</td>
 </tr>
 <tr>
 <td>★ Run AI commands</td>
-<td><b class="Missing">Missing</b></td>
+<td><b class="Partial">Partial</b></td>
 <td>Pro</td>
 <td>Invoke built-in rewriting, explanation and code prompts or save a custom prompt with model, variables, tags and output behavior.</td>
-<td>Ask AI uses a fixed system prompt. No prompt library, selection input, one-key grammar fix, highlighted changes or replace-selection action.</td>
+<td>AI Prompts comes with Improve Writing, Fix Spelling and Grammar and Make Shorter, and you can edit them or add your own. Run one from the list or root search, review the request, then replace the selection or copy the answer. No variables, tags, model or hotkey for one prompt, or highlighted changes.</td>
 </tr>
 <tr>
 <td>Dictate anywhere</td>
@@ -1256,7 +1256,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Missing">Missing</b></td>
 <td>Pro</td>
 <td>Save instructions, models and tools as presets. Discover and invoke reusable sets of instructions for particular tasks.</td>
-<td>No editable assistant configuration beyond the selected model and key. Snippets can supply text only through manual insertion.</td>
+<td>Saved prompts hold an instruction only, with no model or tools, and Ask AI does not use them. Snippets can supply text only through manual insertion.</td>
 </tr>
 <tr>
 <td>Organize work in projects</td>

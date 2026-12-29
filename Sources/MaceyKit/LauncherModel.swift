@@ -347,11 +347,13 @@ public final class LauncherModel {
         filteredActions.first { keyLabel(for: $0) == label }
     }
 
-    /// Page Up (-1) or Page Down (1) in the clipboard preview; returns whether the screen took the key.
+    /// Page Up (-1) or Page Down (1) in the clipboard preview or a prompt's text; returns whether the screen
+    /// took the key.
     @discardableResult
     public func scrollPreview(pages: Int) -> Bool {
-        guard !actionsVisible, previewURL == nil, let screen = top as? ClipboardScreenModel else { return false }
-        return screen.scrollPreview(pages: pages)
+        guard !actionsVisible, previewURL == nil else { return false }
+        if let run = top as? AIPromptRunModel { return run.scrollPreview(pages: pages) }
+        return (top as? ClipboardScreenModel)?.scrollPreview(pages: pages) ?? false
     }
 
     // MARK: Footer

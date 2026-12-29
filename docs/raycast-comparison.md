@@ -2,15 +2,15 @@
 
 **Feature review · 26 December 2026** · Cut and Run `f215daa` · [Raycast for macOS v2.18](https://www.raycast.com/changelog/macos/2-18)
 
-**124 workflows reviewed** · 23 present · 44 partial · 57 missing. At `df964ac` the same rows counted 15 present, 46 partial and 63 missing. At `0ca6593` they counted 12, 33 and 79. Since `df964ac`, six workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.
+**124 workflows reviewed** · 23 present · 46 partial · 55 missing. At `df964ac` the same rows counted 15 present, 46 partial and 63 missing. At `0ca6593` they counted 12, 33 and 79. Since `df964ac`, eight workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.
 
-Five of the six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments and back up the launcher. The one left is AI: requests are text only, with no saved prompts and no way to work on selected text.
+All six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments, back up the launcher and run a saved AI prompt on selected text. AI requests are still text only, with no files, images, tools or chat library.
 
-**Clipboard history comes first.** The first five priorities cover it, and AI prompts follow. All five are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The [script runner](#extensions-and-automation) handles personal automation. Third-party extension hosting and distribution remain separate decisions.
+**Clipboard history comes first.** The first five priorities cover it, and AI prompts follow. All six are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The [script runner](#extensions-and-automation) handles personal automation. Third-party extension hosting and distribution remain separate decisions.
 
 ## Where to start
 
-The **★** marks 10 workflows behind these priorities. The examples are acceptance tests. The first five priorities are done and the sixth is future work.
+The **★** marks 10 workflows behind these priorities. The examples are acceptance tests. All six priorities are done.
 
 | Order | Decision | A concrete test of the result |
 |---|---|---|
@@ -19,7 +19,7 @@ The **★** marks 10 workflows behind these priorities. The examples are accepta
 | 3 | [Find text in images](#clipboard-history) (done) | Search for a word that appears only inside a copied screenshot, then copy the text out. Nothing leaves the Mac. |
 | 4 | [Paste sequentially](#clipboard-history) (done) | Copy three items, then press one hotkey three times to paste them from newest to oldest. |
 | 5 | [Edit and clean up clips](#clipboard-history) (done) | Fix a typo in a clip before pasting it. Rename a pinned clip. Delete everything copied in the last 15 minutes. |
-| 6 | [Reuse AI prompts](#quick-ai-and-conversations) | Choose selected text, inspect what will be sent and run a saved rewrite prompt. |
+| 6 | [Reuse AI prompts](#quick-ai-and-conversations) (done) | Choose selected text, inspect what will be sent and run a saved rewrite prompt. |
 
 **Defaults worth preserving**
 
@@ -31,7 +31,7 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 - **Core** covers ordinary Mac functionality, including public extensions. **Pro** denotes a documented paid Raycast feature. **Mixed** groups free and paid behavior. **Org** covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the [plan comparison](https://www.raycast.com/pricing) and [billing guide](https://manual.raycast.com/billing).
 - The benchmark is the [Raycast Launcher Manual](https://manual.raycast.com/), [v2 changes](https://manual.raycast.com/new-in-v2) and [Mac release notes](https://www.raycast.com/changelog/macos). The manual covers multiple platforms. Windows [Run](https://manual.raycast.com/run), [Games](https://manual.raycast.com/games), mobile features and platform-specific system commands without clear Mac support are excluded. The [Agents app](https://manual.raycast.com/agents) is a [separate Mac download](https://www.raycast.com/changelog/macos/2-18). The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.
 - **Source conflict.** The billing guide still mentions five free notes. The [Mac v2.10 change](https://www.raycast.com/changelog/macos/2-10) and [Notes FAQ](https://www.raycast.com/core-features/notes) explicitly say unlimited. This review follows those feature-specific sources.
-- **Verification.** Checked every row against the code at `f215daa`, including the [catalog](../Sources/MaceyCore/CommandCatalog.swift), [root ranking](../Sources/MaceyCore/RootSearch.swift), [wiring](../Sources/MaceyKit/AppDelegate.swift), [settings](../Sources/MaceyKit/Views/SettingsView.swift) and changes since `df964ac`. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 33 catalog entries include 17 layouts, nine screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses. With those changes, 870 Swift tests passed in 49 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.
+- **Verification.** Checked every row against the code at `f215daa`, including the [catalog](../Sources/MaceyCore/CommandCatalog.swift), [root ranking](../Sources/MaceyCore/RootSearch.swift), [wiring](../Sources/MaceyKit/AppDelegate.swift), [settings](../Sources/MaceyKit/Views/SettingsView.swift) and changes since `df964ac`. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 34 catalog entries include 17 layouts, ten screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text. With those changes, 938 Swift tests passed in 54 suites and the Debug app built. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.
 
 ## Review by area
 
@@ -49,12 +49,12 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 | [System and personal tools](#system-and-personal-tools) | 0 | 1 | 5 |
 | [Writing, notes and focus](#writing-notes-and-focus) | 0 | 0 | 7 |
 | [Extensions and automation](#extensions-and-automation) | 0 | 1 | 5 |
-| [Quick AI and conversations](#quick-ai-and-conversations) | 1 | 2 | 5 |
+| [Quick AI and conversations](#quick-ai-and-conversations) | 1 | 4 | 3 |
 | [AI providers and cost controls](#ai-providers-and-cost-controls) | 0 | 2 | 2 |
 | [AI tools and reusable workflows](#ai-tools-and-reusable-workflows) | 0 | 0 | 7 |
 | [Preferences and maintenance](#preferences-and-maintenance) | 0 | 4 | 3 |
 | [Backup, sync and organizations](#backup-sync-and-organizations) | 0 | 1 | 4 |
-| **All workflows** | **23** | **44** | **57** |
+| **All workflows** | **23** | **46** | **55** |
 
 ## Search and ranking
 
@@ -285,17 +285,17 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 
 **Raycast** · [Quick AI](https://manual.raycast.com/ai/quick-ai) · [AI chat](https://manual.raycast.com/ai/ai-chat) · [Screen awareness](https://manual.raycast.com/ai/screen-awareness) · [AI commands](https://manual.raycast.com/ai/ai-commands) · [Dictation](https://manual.raycast.com/ai/dictation) · [AI privacy](https://manual.raycast.com/ai/raycast-ai-privacy-security)
 
-**Cut and Run** · [AskAI](../Sources/MaceyCore/AskAI.swift) · [AskAIScreenModel](../Sources/MaceyKit/AskAIScreenModel.swift) · [AnswerView](../Sources/MaceyKit/Views/AnswerView.swift) · [SlaudeAIService](../Sources/MaceyKit/SlaudeAIService.swift) · [LauncherModel](../Sources/MaceyKit/LauncherModel.swift) · [AskAIScreenModelTests](../Tests/MaceyKitTests/AskAIScreenModelTests.swift) · [APIKeyStore](../Sources/MaceyKit/APIKeyStore.swift)
+**Cut and Run** · [AskAI](../Sources/MaceyCore/AskAI.swift) · [AskAIScreenModel](../Sources/MaceyKit/AskAIScreenModel.swift) · [AnswerView](../Sources/MaceyKit/Views/AnswerView.swift) · [SlaudeAIService](../Sources/MaceyKit/SlaudeAIService.swift) · [LauncherModel](../Sources/MaceyKit/LauncherModel.swift) · [AskAIScreenModelTests](../Tests/MaceyKitTests/AskAIScreenModelTests.swift) · [APIKeyStore](../Sources/MaceyKit/APIKeyStore.swift) · [AIPrompts](../Sources/MaceyCore/AIPrompts.swift) · [AIPromptRunModel](../Sources/MaceyKit/AIPromptRunModel.swift) · [SelectionReader](../Sources/MaceyKit/SelectionReader.swift) · [AIPromptRunTests](../Tests/MaceyKitTests/AIPromptRunTests.swift)
 
 | Workflow | Status | Access | Raycast for Mac | Cut and Run today |
 |---|---|---|---|---|
 | Ask from the launcher | Present | Pro | Start Quick AI from a command, fallback or Tab. Stream the answer and ask follow-ups in the same panel. | Tab submits nonempty root text when a key is present. Ask AI streams Claude responses, sends completed turns as context, supports stop and retry after interruption, and can start a new chat. |
-| Use the response | Partial | Pro | Paste back or copy, copy code, change wrapping and regenerate a successful turn with the same or a different model. | Answers and individual code blocks can be copied. No paste-back preference, wrap control or explicit regeneration of a completed answer. |
+| Use the response | Partial | Pro | Paste back or copy, copy code, change wrapping and regenerate a successful turn with the same or a different model. | Answers and individual code blocks can be copied. The answer of a saved prompt can also replace the selection or be pasted at the cursor, as plain text. No paste-back from Ask AI, wrap control or explicit regeneration of a completed answer. |
 | Continue a conversation | Partial | Pro | Transfer history, attachments and model into AI Chat, or step through recent Quick AI conversations. | ⌘Return opens a new claude.ai page with up to 4,000 characters of transcript or the initial question in the URL query. It does not resume a native thread. Dismissal drops the screen and cancels streaming. |
 | Keep a chat library | Missing | Pro | Search titles and messages, pin, archive, branch, recover deleted chats and work in a floating window with background notifications. | One unsaved session. New Chat clears it. No searchable transcript store or independent chat window. |
 | Edit and steer a chat | Missing | Pro | Edit a message, queue or steer later instructions, search within the thread and compact long context. | Follow-ups cannot be submitted during a stream. Earlier completed turns are sent as text, without compaction or branching. |
-| ★ Attach context | Missing | Pro | Add files, images, clipboard items, notes or browser tabs. Inspect captured selection, controls and window contents before sending. | Requests accept text only. The app knows the prior front app for pasting and layouts but does not send its selection or screen to AI. |
-| ★ Run AI commands | Missing | Pro | Invoke built-in rewriting, explanation and code prompts or save a custom prompt with model, variables, tags and output behavior. | Ask AI uses a fixed system prompt. No prompt library, selection input, one-key grammar fix, highlighted changes or replace-selection action. |
+| ★ Attach context | Partial | Pro | Add files, images, clipboard items, notes or browser tabs. Inspect captured selection, controls and window contents before sending. | A saved prompt takes the text selected in the front app, or the text you copied last, and shows the whole request before it is sent. This needs Accessibility, stops at 12,000 characters and never reads password fields. Some apps do not share their selection. No files, images, notes, browser tabs or window contents, and Ask AI takes only what you type. |
+| ★ Run AI commands | Partial | Pro | Invoke built-in rewriting, explanation and code prompts or save a custom prompt with model, variables, tags and output behavior. | AI Prompts comes with Improve Writing, Fix Spelling and Grammar and Make Shorter, and you can edit them or add your own. Run one from the list or root search, review the request, then replace the selection or copy the answer. No variables, tags, model or hotkey for one prompt, or highlighted changes. |
 | Dictate anywhere | Missing | Mixed | Insert speech into a field, note or AI chat. Set vocabulary, per-app styles and rewrite strength. Review history. The free allowance is 2,000 words once. | No recording, transcription, dictation history, voice hotkey or custom vocabulary. |
 
 [Back to areas](#review-by-area)
@@ -327,7 +327,7 @@ Launch at login, clipboard history, keyword expansion, the default window shortc
 | Connect MCP clients and servers | Missing | Pro | Install and authenticate Model Context Protocol servers, control tool access and selectively share Raycast capabilities with other clients. | No MCP client, server, server import, connection approval or shared tools. |
 | Use browser context | Missing | Pro | Read open tabs with the companion extension. Pair a browser for history and bookmarks, and grant further permissions to interact with pages. | Only outgoing web links. No browser extension, pairing or tab access. |
 | Schedule AI work | Missing | Pro | Run prompts once or on a recurring schedule, choose a destination chat, review results and manage runs on an awake device. | Requests start from the foreground screen and stop when the screen is torn down. There is no scheduler or background queue. |
-| Reuse presets and skills | Missing | Pro | Save instructions, models and tools as presets. Discover and invoke reusable sets of instructions for particular tasks. | No editable assistant configuration beyond the selected model and key. Snippets can supply text only through manual insertion. |
+| Reuse presets and skills | Missing | Pro | Save instructions, models and tools as presets. Discover and invoke reusable sets of instructions for particular tasks. | Saved prompts hold an instruction only, with no model or tools, and Ask AI does not use them. Snippets can supply text only through manual insertion. |
 | Organize work in projects | Missing | Pro | Group chats with instructions, project memory and a working directory. | There is no project state, workspace or conversation grouping. |
 | Personalize across chats | Missing | Pro | Maintain a profile and inspect or manage remembered preferences across sessions. | The model choice persists. Conversation content has no cross-session memory or profile controls. |
 

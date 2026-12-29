@@ -133,14 +133,14 @@ struct SearchTextField: NSViewRepresentable {
             return model.performShortcut(key, isRepeat: event.isARepeat)
         }
 
-        /// Tells the clip editor that its name has the keyboard, and gives focus back to a script's text
+        /// Tells an editor that its name has the keyboard, and gives focus back to a script's text
         /// argument, as after a click in the search bar.
         func fieldDidTakeFocus() {
-            if !model.actionsVisible, let editor = model.top as? ClipEditorModel {
-                editor.nameDidTakeFocus()
-                return
-            }
-            guard !model.actionsVisible, let script = model.top as? ScriptInputScreenModel,
+            guard !model.actionsVisible else { return }
+            if let editor = model.top as? ClipEditorModel { return editor.nameDidTakeFocus() }
+            if let editor = model.top as? SnippetEditorModel { return editor.didTakeFocus(.name) }
+            if let editor = model.top as? AIPromptEditorModel { return editor.didTakeFocus(.name) }
+            guard let script = model.top as? ScriptInputScreenModel,
                   !script.searchFieldHasFocus else { return }
             script.requestArgumentFocus()
         }
@@ -149,15 +149,18 @@ struct SearchTextField: NSViewRepresentable {
             guard let field = notification.object as? NSTextField else { return }
             model.inputText = field.stringValue
             // A script with metadata takes no text here: its arguments have their own fields. The paste
-            // prompt and Clear History take none either.
-            if let id = model.topScreenID, [.scriptInput, .pasteAccess, .clipDeletion].contains(id),
+            // prompt, Clear History and a running AI prompt take none either.
+            if let id = model.topScreenID, [.scriptInput, .pasteAccess, .clipDeletion, .aiPromptRun].contains(id),
                field.stringValue != model.inputText {
                 field.stringValue = model.inputText
             }
         }
 
         func handleNewline(event: NSEvent?) -> Bool {
-            if [.scriptInput, .pasteAccess, .clipboardHistory, .clipEditor, .clipDeletion].contains(model.topScreenID),
+            let ignoresRepeats: [ScreenID?] = [
+                .scriptInput, .pasteAccess, .clipboardHistory, .clipEditor, .clipDeletion, .aiPrompts, .aiPromptRun,
+            ]
+            if ignoresRepeats.contains(model.topScreenID),
                let event, event.type == .keyDown, event.isARepeat {
                 return true
             }
@@ -278,6 +281,12 @@ struct SearchBar: View {
         }
         if let clipEditor = model.top as? ClipEditorModel {
             return clipEditor.focus == .name
+        }
+        if let promptEditor = model.top as? AIPromptEditorModel {
+            return promptEditor.focus == .name
+        }
+        if let promptRun = model.top as? AIPromptRunModel {
+            return !promptRun.needsAPIKey
         }
         if let script = model.top as? ScriptInputScreenModel {
             return script.searchFieldHasFocus
