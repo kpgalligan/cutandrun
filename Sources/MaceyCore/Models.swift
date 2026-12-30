@@ -8,6 +8,7 @@ public enum ResultKind: String, Sendable {
     case command = "Command"
     case window = "Window"
     case folder = "Folder"
+    case setting = "Setting"
 }
 
 public enum IconSpec: Hashable, Sendable {
@@ -51,10 +52,26 @@ public enum SystemCommand: String, CaseIterable, Hashable, Sendable {
     case sleepMac = "sleep-mac"
 }
 
+/// What Cmd K offers for an app that is running. The raw value is the id of its `ResultAction`.
+public enum AppControl: String, CaseIterable, Hashable, Sendable {
+    case hide, quit, restart
+    case forceQuit = "force-quit"
+
+    public var title: String {
+        switch self {
+        case .hide: return "Hide"
+        case .quit: return "Quit"
+        case .restart: return "Restart"
+        case .forceQuit: return "Force Quit\u{2026}"
+        }
+    }
+}
+
 public enum ActionEffect: Hashable, Sendable {
     case enterQuery(String)
     case previewFile(URL)
-    case quitApplication(URL)
+    /// An app. Performed by `ActionPerforming`; dismisses and records no usage.
+    case appControl(AppControl, URL)
     case open(URL)
     case revealInFinder(URL)
     case copyText(String)

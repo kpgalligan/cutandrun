@@ -228,3 +228,60 @@ extension RootSearchTests {
         #expect(sections(search.content(for: "/tmp/missing", files: [], now: now)).isEmpty)
     }
 }
+
+extension RootSearchTests {
+    private func paneSearch(apps: [String] = [], usage: UsageHistory = UsageHistory()) -> RootSearch {
+        let environment = SettingsEnvironment(installedIDs: SystemSettingsPanesTests.allIDs, osMajor: 26)
+        return RootSearch(
+            apps: apps.map { AppEntry(name: $0, url: URL(fileURLWithPath: "/Applications/\($0).app")) },
+            commands: CommandCatalog.all, usage: usage, settingsPanes: SettingsPaneCatalog.panes(in: environment)
+        )
+    }
+
+    private func rows(_ search: RootSearch, _ query: String, preferredID: String? = nil) -> [SearchResult] {
+        sections(search.content(for: query, files: [], now: now, preferredID: preferredID)).flatMap(\.results)
+    }
+
+    @Test func panesFollowOtherRowsOfTheirTier() {
+        // Longer than the length bonus, so the app and the pane both score 600.
+        let long = String(repeating: "x", count: 120) + " Dock"
+        let search = paneSearch(apps: ["Displays", long])
+        #expect(rows(search, "displays").prefix(2).map(\.id) == ["app:/Applications/Displays.app", "settings:displays"])
+        #expect(rows(search, "disp").first?.kind == .app)
+        #expect(rows(search, "dock").prefix(2).map(\.id) == ["app:/Applications/\(long).app", "settings:desktop-dock"])
+    }
+
+    @Test func panesAreFoundByKeywordAndReplaceFallbacks() {
+        let result = sections(paneSearch().content(for: "wifi", files: [], now: now))
+        #expect(result.map(\.title) == ["Results"])
+        #expect(result.first?.results.first?.title == "Wi-Fi")
+        #expect(result.first?.results.first?.kind == .setting)
+    }
+
+    @Test func noPanesForShortQueries() {
+        var usage = UsageHistory()
+        usage.record(id: "settings:displays", at: now)
+        for query in ["", "  ", "d", " d "] {
+            #expect(!rows(paneSearch(usage: usage), query).contains { $0.kind == .setting })
+        }
+        #expect(rows(paneSearch(), "di").contains { $0.id == "settings:displays" })
+    }
+
+    @Test func learnedPaneComesFirst() throws {
+        let search = paneSearch(apps: ["Displays"])
+        let result = try #require(rows(search, "disp").first { $0.kind == .setting })
+        #expect(search.canLearn(result))
+        #expect(!RootSearch(apps: [], commands: [], usage: .init()).canLearn(result))
+        #expect(rows(search, "disp", preferredID: "settings:displays").first?.id == "settings:displays")
+    }
+
+    @Test func usageNeverLiftsAWeakPaneMatchAboveAWordStart() {
+        let app = "app:/Applications/Microsoft PowerPoint.app"
+        var usage = UsageHistory()
+        #expect(rows(paneSearch(apps: ["Microsoft PowerPoint"]), "power").prefix(2).map(\.id) == [app, "settings:battery"])
+        for _ in 0..<1_000 { usage.record(id: "settings:battery", at: now) }
+        let used = paneSearch(apps: ["Microsoft PowerPoint"], usage: usage)
+        #expect(rows(used, "power").prefix(2).map(\.id) == [app, "settings:battery"])
+        #expect(rows(used, "power", preferredID: "settings:battery").first?.id == "settings:battery")
+    }
+}

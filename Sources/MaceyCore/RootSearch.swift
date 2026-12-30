@@ -16,16 +16,19 @@ public struct RootSearch: Sendable {
 
     public let preferences: LauncherPreferences
     public let scriptResults: [SearchResult]
+    public let settingsPanes: [SettingsPane]
 
     public init(
         apps: [AppEntry], commands: [CommandDescriptor], usage: UsageHistory,
-        preferences: LauncherPreferences = .init(), scriptResults: [SearchResult] = []
+        preferences: LauncherPreferences = .init(), scriptResults: [SearchResult] = [],
+        settingsPanes: [SettingsPane] = []
     ) {
         self.apps = apps
         self.commands = commands
         self.usage = usage
         self.preferences = preferences
         self.scriptResults = scriptResults
+        self.settingsPanes = settingsPanes
     }
 
     /// Dotted filenames and bare domains can look identical. Keep local search for both.
@@ -78,6 +81,7 @@ public struct RootSearch: Sendable {
         case .app: return apps.contains { HotKeyAction.app($0).id == result.id }
         case .command: return CommandCatalog.all.contains { $0.listedInRoot && $0.id == result.id }
         case .quicklink: return preferences.quicklinks.contains { $0.resultID == result.id && !$0.isTemplate }
+        case .setting: return settingsPanes.contains { $0.id == result.id }
         case .file, .folder, .url, .window: return false
         }
     }
@@ -110,9 +114,20 @@ public struct RootSearch: Sendable {
                 scored.append((result, score + usage.boost(for: result.id, now: now)))
             }
         }
+        if trimmed.count >= 2 {
+            for pane in settingsPanes {
+                guard let score = pane.score(for: trimmed) else { continue }
+                let boosted = score + usage.boost(for: pane.id, now: now)
+                let isWeak = score < FuzzyMatcher.Tier.wordStart.rawValue
+                scored.append((.settingsPane(pane), isWeak ? min(boosted, SettingsPane.weakMatchCeiling) : boosted))
+            }
+        }
         scored.sort { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return lhs.result.title.localizedCaseInsensitiveCompare(rhs.result.title) == .orderedAscending
+            let lhsIsPane = lhs.result.kind == .setting
+            if lhsIsPane != (rhs.result.kind == .setting) { return !lhsIsPane }
+            let order = lhs.result.title.localizedCaseInsensitiveCompare(rhs.result.title)
+            return order == .orderedSame ? lhs.result.id < rhs.result.id : order == .orderedAscending
         }
 
         if let preferredID, let index = scored.firstIndex(where: {

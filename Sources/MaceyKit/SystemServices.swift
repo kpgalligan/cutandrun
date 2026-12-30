@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import IOKit.ps
 import MaceyCore
 
 /// Performs effects with NSWorkspace, NSPasteboard and injected handlers.
@@ -9,7 +10,7 @@ public final class SystemActionPerformer: ActionPerforming {
     private let pasteboard: NSPasteboard
     private let applyLayout: (@MainActor (WindowLayout) -> Void)?
     private let openSettings: (@MainActor () -> Void)?
-    private let quitApplication: (@MainActor (URL) -> Void)?
+    private let controlApplication: (@MainActor (AppControl, URL) -> Void)?
     private let configureHotKey: (@MainActor (String) -> Void)?
     private let runSystemCommand: (@MainActor (SystemCommand) -> Void)?
     private let pasteSequence: (@MainActor (PasteSequenceCommand) -> Void)?
@@ -26,13 +27,13 @@ public final class SystemActionPerformer: ActionPerforming {
         applyLayout: (@MainActor (WindowLayout) -> Void)? = nil,
         openSettings: (@MainActor () -> Void)? = nil,
         configureHotKey: (@MainActor (String) -> Void)? = nil,
-        quitApplication: (@MainActor (URL) -> Void)? = nil,
+        controlApplication: (@MainActor (AppControl, URL) -> Void)? = nil,
         runSystemCommand: (@MainActor (SystemCommand) -> Void)? = nil,
         pasteSequence: (@MainActor (PasteSequenceCommand) -> Void)? = nil
     ) {
         self.pasteSequence = pasteSequence
         self.runSystemCommand = runSystemCommand
-        self.quitApplication = quitApplication
+        self.controlApplication = controlApplication
         self.pasteboard = pasteboard
         self.applyLayout = applyLayout
         self.openSettings = openSettings
@@ -59,8 +60,8 @@ public final class SystemActionPerformer: ActionPerforming {
             openSettings?()
         case .configureHotKey(let id):
             configureHotKey?(id)
-        case .quitApplication(let url):
-            quitApplication?(url)
+        case .appControl(let control, let url):
+            controlApplication?(control, url)
         case .openInTerminal(let url):
             openInTerminal(url)
         case .pushScreen, .screenCommand, .dismissingCommand, .previewFile, .enterQuery:
@@ -74,6 +75,58 @@ public final class SystemActionPerformer: ActionPerforming {
             return
         }
         NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// Finds the System Settings panes this Mac has. It reads Info.plist files and opens nothing.
+public enum SystemSettingsScanner {
+    public static let defaultDirectories: [URL] = [
+        URL(fileURLWithPath: "/System/Library/ExtensionKit/Extensions", isDirectory: true),
+        URL(fileURLWithPath: "/System/Applications/System Settings.app/Contents/PlugIns", isDirectory: true),
+    ]
+
+    /// Bundle ids of the System Settings extensions directly inside `directories`.
+    public nonisolated static func installedIDs(in directories: [URL] = defaultDirectories) -> Set<String> {
+        var ids = Set<String>()
+        for directory in directories {
+            let items = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            for item in items where item.pathExtension == "appex" {
+                guard let data = try? Data(contentsOf: item.appendingPathComponent("Contents/Info.plist")),
+                      let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                      let attributes = info["EXAppExtensionAttributes"] as? [String: Any],
+                      attributes["EXExtensionPointIdentifier"] as? String == SettingsPaneCatalog.extensionPoint,
+                      let id = info["CFBundleIdentifier"] as? String
+                else { continue }
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
+
+    public nonisolated static func environment(directories: [URL] = defaultDirectories) -> SettingsEnvironment {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        #if arch(arm64)
+        let isAppleSilicon = true
+        #else
+        let isAppleSilicon = false
+        #endif
+        return SettingsEnvironment(
+            installedIDs: installedIDs(in: directories),
+            osMajor: version.majorVersion,
+            osMinor: version.minorVersion,
+            hasBattery: hasInternalBattery(),
+            isAppleSilicon: isAppleSilicon
+        )
+    }
+
+    private nonisolated static func hasInternalBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+        else { return false }
+        return sources.contains { source in
+            let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
+            return description?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+        }
     }
 }
 

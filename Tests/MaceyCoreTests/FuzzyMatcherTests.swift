@@ -39,4 +39,25 @@ struct FuzzyMatcherTests {
         let substring = try #require(FuzzyMatcher.score(query: "time", candidate: "Sometimes"))
         #expect(camel > substring)
     }
+
+    @Test func tierNamesTheMatch() {
+        let candidates: [(String, FuzzyMatcher.Tier?)] = [
+            ("Code", .exact), ("Codex", .prefix), ("VS Code", .wordStart), ("Xcode", .substring),
+            ("Color Picker Debug Edition", .scattered), ("Safari", nil),
+        ]
+        for (candidate, tier) in candidates {
+            #expect(FuzzyMatcher.tier(query: " code ", candidate: candidate) == tier)
+        }
+        #expect(FuzzyMatcher.tier(query: " ", candidate: "Code") == nil)
+        #expect(FuzzyMatcher.Tier.substring < .wordStart)
+    }
+
+    @Test func scoreAddsALengthBonusToTheTier() {
+        #expect(FuzzyMatcher.score(query: "", candidate: "Code") == 0)
+        #expect(FuzzyMatcher.score(query: "code", candidate: "Code") == 1000)
+        #expect(FuzzyMatcher.score(query: "code", candidate: "Codex") == 898)
+        #expect(FuzzyMatcher.score(query: "code", candidate: "VS Code") == 696)
+        #expect(FuzzyMatcher.score(query: "code", candidate: "Xcode") == 498)
+        #expect(FuzzyMatcher.score(query: "code", candidate: "Color Picker Debug Edition") == 238)
+    }
 }

@@ -46,6 +46,19 @@ With the Cmd K list open, a key runs the row that shows it (`LauncherModel.keyLa
 
 An open Cmd K list follows a selected result that changes but keeps its `id`: it stays open with the highlight on the same action `id`. When that action or the result is gone the list closes on its own, and Return then does nothing for `LauncherModel.returnHold`.
 
+Cmd K on a running app adds its `AppControl`s, which `AppController` carries out. They record no usage, and one is refused when the app no longer offers it.
+
+- Never offer an app control for Cut and Run. `SystemRunningApps.runningApp(at:)` leaves it out.
+- Force Quit happens only after the confirmation, whose default is Cancel, and only to the process that was running when it was asked: `AppController.perform` looks an app up once. Finder has no Force Quit.
+- `NSRunningApplication.hide()` returns false even when the app hides, so Hide goes by `isHidden`, never by that result.
+- Restart never forces. Its deadline is one `ContinuousClock` instant, checked again just before the app is opened, never a count of sleeps: an alert stops every main-actor task while it is up. Nothing is shown during the wait, and nothing at its end when the app is in front.
+
+System Settings panes come from `SettingsPaneCatalog`, limited to the extensions `SystemSettingsScanner` finds once per launch. They reach `RootSearch` as their own list.
+
+- Panes are not `CommandCatalog` commands or `HotKeyAction`s: no alias, favorite, Hide or hotkey, and nothing in `ConfigurationBackup`. Their `settings:<key>` ids are saved in `usage.json`: never rename a key.
+- With no usage, a pane ranks below every app, command and Quicklink of its match tier. A pane found by a keyword or a substring of its title stays below every row whose title, or a word of whose title, starts with the query, whatever its usage (`SettingsPane.weakMatchCeiling`). Only the learned choice (`UsageStore.preferredID`) lifts it.
+- No pane title or keyword may match "music" or "calendar".
+
 On an image clip whose text was read, Cmd T copies the text, and the plain-text commands (`paste-plain`, `copy-plain`) act on the text instead of the image.
 
 Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `CommandCatalog.all`, the `makeScreen` switch in `AppDelegate`, and the `as?` chain in `LauncherRootView.screenBody`. A missing case in the last two fails silently (no push, or an empty body). Screens with their own text fields also need handling in `Views/SearchField.swift`.

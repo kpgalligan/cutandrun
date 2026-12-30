@@ -92,7 +92,7 @@ public final class LauncherModel {
     /// Called at the start of every `prepareForShow(opening:query:)`.
     @ObservationIgnored public var onShow: (@MainActor () -> Void)?
 
-    @ObservationIgnored private let canQuit: @MainActor (URL) -> Bool
+    @ObservationIgnored private let appControls: @MainActor (URL) -> [AppControl]
     private var menuResult: SearchResult?
     @ObservationIgnored private var observingMenuSelection = false
     private var menuActions: [ResultAction] = []
@@ -147,12 +147,12 @@ public final class LauncherModel {
         actionQuery.isEmpty ? actions : actions.filter { $0.title.localizedCaseInsensitiveContains(actionQuery) }
     }
 
-    /// The actions of `result`, and Quit for an app that is running.
+    /// The actions of `result`, and the controls of an app that is running.
     private func listedActions(of result: SearchResult) -> [ResultAction] {
-        guard result.kind == .app, case .open(let url) = result.actions.first?.effect, canQuit(url) else {
-            return result.actions
+        guard result.kind == .app, case .open(let url) = result.actions.first?.effect else { return result.actions }
+        return result.actions + appControls(url).map {
+            ResultAction(id: $0.rawValue, title: $0.title, effect: .appControl($0, url))
         }
-        return result.actions + [ResultAction(id: "quit", title: "Quit", effect: .quitApplication(url))]
     }
 
     public var inputText: String {
@@ -171,13 +171,13 @@ public final class LauncherModel {
         root: RootScreenModel,
         performer: any ActionPerforming,
         usage: UsageStore,
-        canQuit: @escaping @MainActor (URL) -> Bool = { _ in false },
+        appControls: @escaping @MainActor (URL) -> [AppControl] = { _ in [] },
         makeScreen: @escaping @MainActor (ScreenID, String) -> (any ScreenModel)?
     ) {
         self.root = root
         self.performer = performer
         self.usage = usage
-        self.canQuit = canQuit
+        self.appControls = appControls
         self.makeScreen = makeScreen
         self.stack = [root]
     }
@@ -312,8 +312,8 @@ public final class LauncherModel {
             query = terms
         case .previewFile(let url):
             preview = (url, result)
-        case .quitApplication(let url):
-            guard result.kind == .app, result == top.selectedResult, canQuit(url) else { return }
+        case .appControl(let control, let url):
+            guard result.kind == .app, result == top.selectedResult, appControls(url).contains(control) else { return }
             performer.perform(action.effect)
             onDismiss?()
         case .pushScreen(let screen, let query):

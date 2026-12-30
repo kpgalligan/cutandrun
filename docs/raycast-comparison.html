@@ -17,7 +17,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </style><body><main><section id="cut-and-run-vs-raycast-for-mac" class="level1">
 <header><p>MACOS &nbsp; / &nbsp; FEATURE REVIEW</p><h1>Cut and Run <span>vs.</span> Raycast</h1></header>
 <p><strong>Feature review · 26 December 2026</strong> · Cut and Run <code>f215daa</code> · <a href="https://www.raycast.com/changelog/macos/2-18">Raycast for macOS v2.18</a></p>
-<p><strong>124 workflows reviewed</strong> · 25 present · 46 partial · 53 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, ten workflows moved out of Missing and six moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
+<p><strong>124 workflows reviewed</strong> · 27 present · 45 partial · 52 missing. At <code>df964ac</code> the same rows counted 15 present, 46 partial and 63 missing. At <code>0ca6593</code> they counted 12, 33 and 79. Since <code>df964ac</code>, eleven workflows moved out of Missing and seven moved from Partial to Present. Others gained features without changing status, such as script commands and launcher backup. Each row counts equally regardless of effort.</p>
 <p>All six priorities from the last review are now in the app. You can switch to a window by title, restore a saved layout, browse folders in the panel, run a Raycast script with arguments, back up the launcher and run a saved AI prompt on selected text. AI requests are still text only, with no files, images, tools or chat library.</p>
 <p><strong>Clipboard history comes first.</strong> The first five priorities cover it, and AI prompts follow. All six are done. App and Quicklink hotkeys, snippet values, recent searches and system commands are later candidates. A setup guide that explains permissions waits until the feature set settles. The <a href="#extensions-and-automation">script runner</a> handles personal automation. Third-party extension hosting and distribution remain separate decisions.</p>
 <details id="recommend"><summary>Suggested priorities and acceptance tests</summary><section id="where-to-start" class="level2">
@@ -74,7 +74,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <li><strong>Core</strong> covers ordinary Mac functionality, including public extensions. <strong>Pro</strong> denotes a documented paid Raycast feature. <strong>Mixed</strong> groups free and paid behavior. <strong>Org</strong> covers team and enterprise features. These labels describe the main Raycast workflow. Individual subcommands can have different requirements. See the <a href="https://www.raycast.com/pricing">plan comparison</a> and <a href="https://manual.raycast.com/billing">billing guide</a>.</li>
 <li>The benchmark is the <a href="https://manual.raycast.com/">Raycast Launcher Manual</a>, <a href="https://manual.raycast.com/new-in-v2">v2 changes</a> and <a href="https://www.raycast.com/changelog/macos">Mac release notes</a>. The manual covers multiple platforms. Windows <a href="https://manual.raycast.com/run">Run</a>, <a href="https://manual.raycast.com/games">Games</a>, mobile features and platform-specific system commands without clear Mac support are excluded. The <a href="https://manual.raycast.com/agents">Agents app</a> is a <a href="https://www.raycast.com/changelog/macos/2-18">separate Mac download</a>. The review samples integrations to show what the extension platform enables. The Store maintains the full catalog.</li>
 <li><strong>Source conflict.</strong> The billing guide still mentions five free notes. The <a href="https://www.raycast.com/changelog/macos/2-10">Mac v2.10 change</a> and <a href="https://www.raycast.com/core-features/notes">Notes FAQ</a> explicitly say unlimited. This review follows those feature-specific sources.</li>
-<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 35 catalog entries include 17 layouts, eleven screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text, with a trust choice and a hotkey for each, and from other apps' menus. After those, the emoji and symbols row changed for the new picker, and the update, menu bar and preferences rows for the updater in published builds. With those changes, 1,051 Swift tests passed in 58 suites. The app was not built again for the picker. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, the Services item in their menus, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
+<li><strong>Verification.</strong> Checked every row against the code at <code>f215daa</code>, including the <a href="../Sources/MaceyCore/CommandCatalog.swift">catalog</a>, <a href="../Sources/MaceyCore/RootSearch.swift">root ranking</a>, <a href="../Sources/MaceyKit/AppDelegate.swift">wiring</a>, <a href="../Sources/MaceyKit/Views/SettingsView.swift">settings</a> and changes since <code>df964ac</code>. v2.18 was still the newest Raycast release for Mac on 26 December 2026. The 35 catalog entries include 17 layouts, eleven screens, three system commands, two paste sequence commands, Settings and one fallback-only web search. The clipboard rows were then updated for copied formatting, a larger history, clip shortcuts, the scrolling preview, text in images, pasting sequentially, editing and renaming clips, clearing a time range or everything, and filtering email addresses, and the AI rows for saved prompts that run on selected text, with a trust choice and a hotkey for each, and from other apps' menus. After those, the emoji and symbols row changed for the new picker, the update, menu bar and preferences rows for the updater in published builds, and the running apps and settings pane rows for the new app controls and searchable panes. With those changes, 1,084 Swift tests passed in 61 suites. The app was not built again for the picker, the app controls or the panes. Isolated AppKit checks used temporary data, with permissions and hotkey presses simulated. Pasting into other apps, reading the text selected in them, the Services item in their menus, controlling their windows, live login, system lock and sleep, personal indexes and multiple displays were outside those checks.</li>
 </ul>
 </section>
 </details><details id="index"><summary>Workflow counts by area</summary><section id="review-by-area" class="level2">
@@ -103,8 +103,8 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#applications-and-navigation">Applications and navigation</a></td>
-<td style="text-align: right;">2</td>
 <td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
 <td style="text-align: right;">3</td>
 </tr>
 <tr>
@@ -145,9 +145,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><a href="#system-and-personal-tools">System and personal tools</a></td>
-<td style="text-align: right;">0</td>
 <td style="text-align: right;">1</td>
-<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">4</td>
 </tr>
 <tr>
 <td><a href="#writing-notes-and-focus">Writing, notes and focus</a></td>
@@ -193,9 +193,9 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td><strong>All workflows</strong></td>
-<td style="text-align: right;"><strong>25</strong></td>
-<td style="text-align: right;"><strong>46</strong></td>
-<td style="text-align: right;"><strong>53</strong></td>
+<td style="text-align: right;"><strong>27</strong></td>
+<td style="text-align: right;"><strong>45</strong></td>
+<td style="text-align: right;"><strong>52</strong></td>
 </tr>
 </tbody>
 </table>
@@ -234,7 +234,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Learn choices for each query, including matches on keywords and subtitles. Adjust sensitivity and reset a result’s ranking.</td>
-<td>Choosing the same app or command twice in a row for a 2 to 12 letter search puts it ahead of other title matches. Reset Ranking clears all learned choices and counts. No keyword or subtitle learning, sensitivity setting or reset for one result.</td>
+<td>Choosing the same app, command or System Settings pane twice in a row for a 2 to 12 letter search puts it ahead of other matches. Reset Ranking clears all learned choices and counts. Only panes are matched and learned by keyword. No subtitle learning, sensitivity setting or reset for one result.</td>
 </tr>
 <tr>
 <td>Start with an empty search</td>
@@ -269,7 +269,7 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Include or remove files and contacts, disable individual commands or hide apps.</td>
-<td>Settings → Launcher can Hide any app or listed command from root results, suggestions and fallbacks, then Show it again. Hotkeys for hidden items still work. File results cannot be turned off, contacts are not searched, and scripts and Quicklinks have no Hide control.</td>
+<td>Settings → Launcher can Hide any app or listed command from root results, suggestions and fallbacks, then Show it again. Hotkeys for hidden items still work. File results cannot be turned off, contacts are not searched, and scripts, Quicklinks and System Settings panes have no Hide control.</td>
 </tr>
 <tr>
 <td>Enter command arguments</td>
@@ -330,14 +330,14 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 <td><b class="Partial">Partial</b></td>
 <td>Core</td>
 <td>Set, change and remove app and command aliases. Prefixes help find commands and a space can start an argument.</td>
-<td>Set, clear or restore exact aliases for apps and commands under Launcher. A Quicklink alias can take a search term. Aliases do not match by prefix or pass arguments to commands, and scripts cannot have one.</td>
+<td>Set, clear or restore exact aliases for apps and commands under Launcher. A Quicklink alias can take a search term. Aliases do not match by prefix or pass arguments to commands, and scripts and System Settings panes cannot have one.</td>
 </tr>
 <tr>
 <td>Record command hotkeys</td>
 <td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Bind a global shortcut to a command, detect conflicts and clear the binding.</td>
-<td>The launcher, 34 listed commands, indexed apps and individual scripts can have global bindings. A script’s hotkey opens its screen, where Return runs it. Conflict handling protects the launcher. Quicklinks lack bindings.</td>
+<td>The launcher, 34 listed commands, indexed apps and individual scripts can have global bindings. A script’s hotkey opens its screen, where Return runs it. Conflict handling protects the launcher. Quicklinks and System Settings panes lack bindings.</td>
 </tr>
 <tr>
 <td>Discover useful bindings</td>
@@ -402,10 +402,10 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>Manage running apps</td>
-<td><b class="Partial">Partial</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Hide, quit, force quit or restart a selected app.</td>
-<td>⌘K offers Quit for eligible running apps. No hide, force quit or restart actions.</td>
+<td>⌘K on a running app offers Hide, Quit, Restart and Force Quit. Force Quit asks first, and Finder does not have it. Restart waits up to 30 seconds for the app to quit, never forces it, and then opens it again.</td>
 </tr>
 <tr>
 <td>Inspect or remove apps</td>
@@ -927,10 +927,10 @@ table{width:100%;border-collapse:collapse;font-size:.93rem;line-height:1.46;text
 </tr>
 <tr>
 <td>Open a settings pane</td>
-<td><b class="Missing">Missing</b></td>
+<td><b class="Present">Present</b></td>
 <td>Core</td>
 <td>Search for a specific System Settings destination or Raycast preference by name.</td>
-<td>The Settings command opens Cut and Run Settings. Setup buttons there can open the Keyboard, Accessibility and Login Items panes in System Settings. No searchable catalog of system panes or individual Cut and Run preferences.</td>
+<td>Root search finds the System Settings panes this Mac has, by English name or keyword, including General and nine Privacy &amp; Security sections, and Return opens one. Cut and Run’s own preferences are not listed, and there are no links to a setting deeper inside a pane.</td>
 </tr>
 <tr>
 <td>Search and create contacts</td>

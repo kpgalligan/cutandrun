@@ -58,6 +58,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             runProcess: SystemCommandRunner.runProcess,
             report: Self.reportSystemFailure
         )
+        let appController = AppController(
+            apps: SystemRunningApps(),
+            confirmForceQuit: Self.confirmForceQuit,
+            report: Self.reportAppControlFailure
+        )
         let performer = SystemActionPerformer(
             applyLayout: { layout in
                 windowManager.perform(layout, on: frontApps.current)
@@ -69,8 +74,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let action = self?.hotKeySettings?.action(id: id) else { return }
                 self?.settingsWindow?.show(configuring: action)
             },
-            quitApplication: { url in
-                Self.runningApplication(at: url)?.terminate()
+            // Later, so an alert comes after the panel is dismissed.
+            controlApplication: { control, url in
+                Task { @MainActor in await appController.perform(control, at: url) }
             },
             runSystemCommand: { command in
                 Task { @MainActor in await systemCommands.perform(command) }
@@ -180,7 +186,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             root: root,
             performer: performer,
             usage: usage,
-            canQuit: { Self.runningApplication(at: $0) != nil }
+            appControls: { appController.controls(for: $0) }
         ) { screen, query in
             switch screen {
             case .scriptCommands:
@@ -390,6 +396,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Task { await root.refreshApps() }
+        Task {
+            let panes = await Task.detached {
+                SettingsPaneCatalog.panes(in: SystemSettingsScanner.environment())
+            }.value
+            root.updateSettingsPanes(panes)
+        }
         updater?.start()
     }
 
@@ -449,12 +461,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return failure.actionTitle != nil && response == .alertFirstButtonReturn
     }
 
-    private static func runningApplication(at url: URL) -> NSRunningApplication? {
-        let path = url.resolvingSymlinksInPath().path
-        return NSWorkspace.shared.runningApplications.first {
-            $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated
-                && $0.activationPolicy == .regular && $0.bundleURL?.resolvingSymlinksInPath().path == path
-        }
+    private static func confirmForceQuit(appName: String) -> Bool {
+        let alert = forceQuitAlert(appName: appName)
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// The second button is Force Quit. Return and Escape both cancel.
+    static func forceQuitAlert(appName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Force quit \(appName)?"
+        alert.informativeText = "\(appName) closes at once, and changes that were not saved are lost."
+        let cancel = alert.addButton(withTitle: "Cancel")
+        let forceQuit = alert.addButton(withTitle: "Force Quit")
+        forceQuit.hasDestructiveAction = true
+        forceQuit.keyEquivalent = ""
+        // A button has one key, and NSAlert gives one titled Cancel only Escape. An invisible one adds Escape.
+        cancel.keyEquivalent = "\r"
+        let escape = NSButton(frame: .zero)
+        escape.isTransparent = true
+        escape.refusesFirstResponder = true
+        escape.setAccessibilityElement(false)
+        escape.keyEquivalent = "\u{1B}"
+        escape.target = cancel
+        escape.action = #selector(NSButton.performClick(_:))
+        alert.window.contentView?.addSubview(escape)
+        return alert
+    }
+
+    private static func reportAppControlFailure(_ failure: AppControlFailure, appName: String) {
+        let alert = NSAlert()
+        alert.messageText = appName
+        alert.informativeText = failure.text(app: appName)
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     @objc private func showLauncher(_ sender: Any?) {

@@ -255,3 +255,32 @@ extension RootScreenModelTests {
         #expect(pushed.results.isEmpty && pushed.lookup == nil)
     }
 }
+
+extension RootScreenModelTests {
+    @Test func lateSettingsPanesKeepTheSelectionAndCanBeLearned() async throws {
+        let usage = UsageStore(fileURL: fixture.usageURL)
+        let model = RootScreenModel(indexer: .init(roots: [fixture.appsRoot]), catalog: CommandCatalog.phase1,
+                                    files: StubFiles(), usage: usage)
+        await model.refreshApps()
+        let panes = SettingsPaneCatalog.panes(in: .init(
+            installedIDs: ["com.apple.Displays-Settings.extension", "com.apple.AirDrop-Handoff-Settings.extension"],
+            osMajor: 26
+        ))
+        let empty = model.content
+        model.updateSettingsPanes(panes)
+        #expect(model.content == empty)
+        model.updateSettingsPanes([])
+        model.query = "ha"
+        #expect(model.flatResults.first?.title == "Alpha")
+        model.select(0)
+        model.updateSettingsPanes(panes)
+        #expect(model.flatResults.prefix(2).map(\.title) == ["AirDrop & Continuity", "Alpha"])
+        #expect(model.selectedResult?.title == "Alpha")
+        model.query = "monitor"
+        let row = try #require(model.selectedResult)
+        #expect(row.id == "settings:displays")
+        model.recordPrimary(row, query: "monitor", usage: usage)
+        model.recordPrimary(row, query: "monitor", usage: usage)
+        #expect(usage.preferredID(for: "monitor") == "settings:displays")
+    }
+}

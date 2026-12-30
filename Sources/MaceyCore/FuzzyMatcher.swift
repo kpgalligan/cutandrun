@@ -3,34 +3,54 @@ import Foundation
 /// Scores a query against a candidate. For one query the tiers rank
 /// exact > prefix > word-start or acronym > contiguous substring > scattered subsequence.
 public enum FuzzyMatcher {
-    private static let exactScore = 1000
-    private static let prefixScore = 800
-    private static let wordStartScore = 600
-    private static let substringScore = 400
-    private static let scatteredScore = 200
+    /// The raw value is the lowest score in the tier.
+    public enum Tier: Int, Comparable, Sendable {
+        case scattered = 200
+        case substring = 400
+        case wordStart = 600
+        case prefix = 800
+        case exact = 1000
+
+        public static func < (lhs: Tier, rhs: Tier) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
 
     public static func score(query: String, candidate: String) -> Int? {
+        guard !normalize(query.trimmingCharacters(in: .whitespacesAndNewlines)).isEmpty else { return 0 }
+        guard let (tier, lengthBonus) = match(query: query, candidate: candidate) else { return nil }
+        switch tier {
+        case .exact: return tier.rawValue
+        case .prefix, .wordStart, .substring: return tier.rawValue + lengthBonus
+        case .scattered: return tier.rawValue + lengthBonus / 2
+        }
+    }
+
+    /// How well `query` matches; nil when it does not or is empty.
+    public static func tier(query: String, candidate: String) -> Tier? {
+        match(query: query, candidate: candidate)?.tier
+    }
+
+    private static func match(query: String, candidate: String) -> (tier: Tier, lengthBonus: Int)? {
         let q = Array(normalize(query.trimmingCharacters(in: .whitespacesAndNewlines)))
         let c = Array(normalize(candidate))
-        guard !q.isEmpty else { return 0 }
+        guard !q.isEmpty else { return nil }
         guard isSubsequence(q, of: c) else { return nil }
 
         // Within a tier, shorter candidates rank higher. The bonus stays below the gap between tiers.
         let lengthBonus = max(0, 99 - (c.count - q.count))
 
-        if q == c { return exactScore }
-        if c.starts(with: q) { return prefixScore + lengthBonus }
+        if q == c { return (.exact, lengthBonus) }
+        if c.starts(with: q) { return (.prefix, lengthBonus) }
 
         let words = splitWords(candidate).map { Array(normalize($0)) }.filter { !$0.isEmpty }
         let initials = words.compactMap(\.first)
         if words.dropFirst().contains(where: { $0.starts(with: q) })
             || (q.count > 1 && isSubsequence(q, of: initials)) {
-            return wordStartScore + lengthBonus
+            return (.wordStart, lengthBonus)
         }
 
-        if containsContiguous(q, in: c) { return substringScore + lengthBonus }
+        if containsContiguous(q, in: c) { return (.substring, lengthBonus) }
 
-        return scatteredScore + lengthBonus / 2
+        return (.scattered, lengthBonus)
     }
 
     private static func normalize(_ text: String) -> String {

@@ -628,7 +628,7 @@ extension LauncherModelTests {
         await selectAlpha()
         let running = Counter()
         let launcher = LauncherModel(root: root, performer: performer, usage: usage,
-                                     canQuit: { _ in running.count == 1 }) { _, _ in nil }
+                                     appControls: { _ in running.count == 1 ? [.quit] : [] }) { _, _ in nil }
         launcher.actionsVisible = true
         #expect(!launcher.filteredActions.contains { $0.id == "quit" })
         running.count = 1
@@ -642,8 +642,44 @@ extension LauncherModelTests {
         launcher.actionsVisible = true
         launcher.inputText = "quit"
         launcher.performPrimary()
-        #expect(performer.effects == [.quitApplication(fixture.appURL("Alpha"))])
+        #expect(performer.effects == [.appControl(.quit, fixture.appURL("Alpha"))])
         #expect(usage.history.records.isEmpty)
+    }
+
+    @Test func listsControlsOfARunningAppAndRecordsNoUsage() async {
+        await selectAlpha()
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage,
+                                     appControls: { _ in AppControl.allCases }) { _, _ in nil }
+        let counter = dismissCounter
+        launcher.onDismiss = { counter.count += 1 }
+        launcher.actionsVisible = true
+        #expect(launcher.filteredActions.suffix(4).map(\.title) == ["Hide", "Quit", "Restart", "Force Quit…"])
+        #expect(launcher.filteredActions.suffix(4).map(\.id) == ["hide", "quit", "restart", "force-quit"])
+        launcher.inputText = "quit"
+        #expect(launcher.filteredActions.map(\.title) == ["Quit", "Force Quit…"])
+        #expect(launcher.actionSelection == 0)
+        for control in AppControl.allCases {
+            launcher.actionsVisible = true
+            launcher.inputText = control.title
+            launcher.performPrimary()
+        }
+        #expect(performer.effects == AppControl.allCases.map { .appControl($0, fixture.appURL("Alpha")) })
+        #expect(dismissals == 4)
+        #expect(usage.history.records.isEmpty)
+    }
+
+    @Test func returnOnAPaneOpensItRecordsUsageAndDismisses() throws {
+        let panes = SettingsPaneCatalog.panes(in: .init(
+            installedIDs: ["com.apple.Displays-Settings.extension"], osMajor: 26
+        ))
+        let pane = try #require(panes.first)
+        root.updateSettingsPanes(panes)
+        model.query = "displays"
+        #expect(root.selectedResult?.id == pane.id)
+        model.performPrimary()
+        #expect(performer.effects == [.open(pane.url)])
+        #expect(usage.history.records[pane.id]?.count == 1)
+        #expect(dismissals == 1)
     }
 
     @Test func previewReturnsToTwentiethFile() async throws {
