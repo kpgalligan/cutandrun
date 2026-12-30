@@ -2,8 +2,15 @@ import Foundation
 import IOKit.ps
 import MaceyCore
 
-/// Reads the text in the clipboard history's images, one at a time. New copies and the selected image are
-/// read whatever the power; older images only on power, from a minute after launch.
+/// What this Mac runs on, as far as it decides whether older images are read: only on `.power`.
+public enum ImageReadingPower: Sendable {
+    case power
+    case battery
+    case lowPowerMode
+}
+
+/// Reads the QR codes and the text in the clipboard history's images, one image at a time. New copies and the
+/// selected image are read whatever the power; older images only on power, from a minute after launch.
 @MainActor
 public final class ImageTextReader {
     public static let launchDelay: Duration = .seconds(60)
@@ -22,7 +29,7 @@ public final class ImageTextReader {
     private var selected: String?
     /// New copies waiting, newest last.
     private var newCopies: [String] = []
-    /// Files whose text could not be saved. They are not read again before the next launch.
+    /// Files whose text or codes could not be saved. They are not read again before the next launch.
     private var unsaved: Set<String> = []
     private var backlogOpen = false
     private var retryScheduled = false
@@ -105,11 +112,32 @@ public final class ImageTextReader {
         scheduleRetry()
     }
 
+    /// Reads what the image `file` lacks: its codes, then its text.
     private func read(_ file: String) async {
-        let text = await text(in: file)
-        store.setImageText(text, forImageFile: file)
-        // Still unread after its text was given to the store: the history could not be saved.
-        if store.unreadImageFiles.contains(file) { unsaved.insert(file) }
+        let item = image(file)
+        guard item?.imageCodesState == .notRead || item?.imageTextState == .notRead else {
+            // Only another clip with this file lacks something, which no build saves. Do not come back to it.
+            unsaved.insert(file)
+            return
+        }
+        if item?.imageCodesState == .notRead {
+            store.setImageCodes(await codes(in: file), forImageFile: file)
+            // Still unread after its codes were given to the store: the history could not be saved.
+            if isWaiting(file), image(file)?.imageCodesState == .notRead { unsaved.insert(file) }
+        }
+        // Reading can have been turned off, or the clip deleted, while the codes were read.
+        if isWaiting(file), image(file)?.imageTextState == .notRead {
+            store.setImageText(await text(in: file), forImageFile: file)
+            if isWaiting(file), image(file)?.imageTextState == .notRead { unsaved.insert(file) }
+        }
+    }
+
+    private func image(_ file: String) -> ClipItem? {
+        store.history.items.first { $0.kind == .image && $0.imageFile == file }
+    }
+
+    private func isWaiting(_ file: String) -> Bool {
+        store.unreadImageFiles.contains(file)
     }
 
     /// Waits for `pause`. Returns false as soon as another image is to be read first.
@@ -153,9 +181,14 @@ public final class ImageTextReader {
 
     /// nil when the image cannot be read. The error is not logged: it can name the file.
     private func text(in file: String) async -> String? {
-        guard let item = store.history.items.first(where: { $0.kind == .image && $0.imageFile == file }),
-              let url = store.imageURL(for: item) else { return nil }
+        guard let url = image(file).flatMap(store.imageURL) else { return nil }
         return try? await recognizer.text(inImageAt: url)
+    }
+
+    /// nil when the image cannot be checked. Neither the codes nor the error are logged.
+    private func codes(in file: String) async -> [String]? {
+        guard let url = image(file).flatMap(store.imageURL) else { return nil }
+        return try? await recognizer.codes(inImageAt: url)
     }
 
     private func scheduleRetry() {
@@ -176,14 +209,24 @@ public final class ImageTextReader {
     // MARK: Power
 
     public nonisolated static func systemOnPower() -> Bool {
+        systemPower() == .power
+    }
+
+    public nonisolated static func systemPower() -> ImageReadingPower {
         let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         let source = snapshot.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
-        return onPower(source: source, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        return power(source: source, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
     }
 
     /// Whether `source`, as `IOPSGetProvidingPowerSourceType` names it, is good for reading older images.
     /// Unknown answers count as power, so a Mac without a battery is never held back.
     public nonisolated static func onPower(source: String?, lowPowerMode: Bool) -> Bool {
-        !lowPowerMode && source != kIOPMBatteryPowerKey && source != kIOPMUPSPowerKey
+        power(source: source, lowPowerMode: lowPowerMode) == .power
+    }
+
+    /// What `source` and Low Power Mode come to. A battery or UPS is `.battery` whatever Low Power Mode says.
+    public nonisolated static func power(source: String?, lowPowerMode: Bool) -> ImageReadingPower {
+        if source == kIOPMBatteryPowerKey || source == kIOPMUPSPowerKey { return .battery }
+        return lowPowerMode ? .lowPowerMode : .power
     }
 }

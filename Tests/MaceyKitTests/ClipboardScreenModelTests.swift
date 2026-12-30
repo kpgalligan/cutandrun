@@ -31,6 +31,19 @@ struct ClipboardScreenModelTests {
     let dismissCounter = LauncherModelTests.Counter()
     let opener = Opener()
     let textRequests = TextRequests()
+    let power = Power()
+
+    /// What the screen is told this Mac runs on.
+    @MainActor
+    final class Power {
+        var kind = ImageReadingPower.power
+        private(set) var reads = 0
+
+        func read() -> ImageReadingPower {
+            reads += 1
+            return kind
+        }
+    }
 
     /// The files of the images whose text the screen asked for.
     @MainActor
@@ -66,6 +79,7 @@ struct ClipboardScreenModelTests {
         let snippets = self.snippets
         let opener = self.opener
         let textRequests = self.textRequests
+        let power = self.power
         weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
             if screen == .snippetEditor {
@@ -93,6 +107,7 @@ struct ClipboardScreenModelTests {
                 open: { opener.batches.append($0) },
                 dismiss: { launcher?.onDismiss?() },
                 readImageText: { textRequests.files.append($0) },
+                imagePower: { power.read() },
                 calendar: Self.calendar,
                 now: { now }
             )
@@ -1098,13 +1113,19 @@ struct ClipboardScreenModelTests {
 
     private static let words = "zanzibar harbour\nmeeting"
 
-    /// Records an image of `width` by 2 pixels, unread when `text` is nil, and returns its clip.
-    private func recordImage(width: Int = 3, text: String?, at date: Date? = nil) throws -> ClipItem {
+    /// Records an image of `width` by 2 pixels, unread when `text` is nil, and returns its clip. `codes` are
+    /// the payloads of its codes, nil when only its text is read.
+    private func recordImage(
+        width: Int = 3, text: String?, codes: [String]? = [], at date: Date? = nil
+    ) throws -> ClipItem {
         store.isEnabled = true
         let png = ClipFixture.png(width: width)
         store.record(.image(png: png, width: width, height: 2), source: safari, at: date ?? now)
         let file = ClipFixture.sha(png) + ".png"
-        if let text { store.setImageText(text, forImageFile: file) }
+        if let text {
+            store.setImageText(text, forImageFile: file)
+            if let codes { store.setImageCodes(codes, forImageFile: file) }
+        }
         return try #require(store.history.items.first { $0.imageFile == file })
     }
 
@@ -1262,7 +1283,7 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         func note() -> String? { screen.selectedItem.flatMap { screen.imageTextNote(for: $0) } }
         func request() throws { screen.requestImageText(for: try #require(screen.selectedItem)) }
-        #expect(note() == "Reading text…")
+        #expect(note() == "Reading text and QR codes…")
         #expect(textRequests.files.isEmpty)
         try request()
         #expect(textRequests.files == [file])
@@ -1274,20 +1295,148 @@ struct ClipboardScreenModelTests {
         store.isEnabled = false
         try request()
         store.isEnabled = true
+        store.setImageCodes([], forImageFile: file)
+        #expect(note() == "Reading text…")
+        try request()
+        #expect(textRequests.files == [file, file])
         for (text, expected) in [
-            (nil, "Cut and Run could not read the text in this image"), ("", "No text found in this image"),
+            (nil, "Cut and Run could not read this image"), ("", "No text or QR code found in this image"),
             (Self.words, nil),
         ] as [(String?, String?)] {
             store.setImageText(text, forImageFile: file)
             #expect(note() == expected)
             try request()
         }
-        #expect(textRequests.files == [file])
+        store.setImageText("", forImageFile: file)
+        store.setImageCodes(nil, forImageFile: file)
+        #expect(note() == "No text found. Cut and Run could not check this image for QR codes.")
+        store.setImageCodes(["a"], forImageFile: file)
+        #expect(note() == nil)
+        store.setImageText(nil, forImageFile: file)
+        #expect(note() == nil)
+        try request()
+        #expect(textRequests.files == [file, file])
 
         let text = ClipItem(kind: .text, text: "a", copiedAt: now)
-        #expect(screen.imageTextNote(for: text) == nil)
+        #expect(screen.imageTextNote(for: text) == nil && screen.imagePreviewText(for: text) == nil)
         screen.requestImageText(for: text)
-        #expect(textRequests.files == [file])
+        #expect(textRequests.files == [file, file])
+    }
+
+    @Test func imageWithItsTextReadAsksForItsCodes() throws {
+        let item = try recordImage(text: "", codes: nil)
+        let screen = try open()
+        #expect(screen.imageTextNote(for: item) == "Reading QR codes…")
+        screen.requestImageText(for: item)
+        #expect(textRequests.files == [item.imageFile])
+    }
+
+    // MARK: QR codes in images
+
+    private static let mixed = [
+        "https://Example.com/a", "WIFI:S:Harbour;P:hunter22;;", "https://user@evil.example/", "plain\u{202E}words",
+    ]
+
+    @Test func oneCodeHasItsActions() throws {
+        _ = try recordImage(text: Self.words, codes: ["https://Example.com/a"])
+        let screen = try open()
+        #expect(leadingTitles(screen) == [
+            "Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text", "Copy QR Code Text",
+            "Open Link to example.com",
+        ])
+        #expect(actionIDs(screen).dropFirst(4).prefix(3) == ["copy-code:0", "open-code:0", "pin"])
+        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d"])
+        let codeActions = screen.selectedResult?.actions.filter { $0.id.contains("-code:") } ?? []
+        #expect(codeActions.count == 2 && codeActions.allSatisfy { model.keyLabel(for: $0) == nil })
+        #expect(model.footerPrimaryTitle == "Paste to Safari" && model.footerShortcuts.map(\.title) == ["Copy Text"])
+
+        model.performPrimary()
+        #expect(clipboard.writes == [image] && paster.pasted == [safari])
+    }
+
+    @Test func severalCodesAreNumbered() throws {
+        _ = try recordImage(text: "", codes: Self.mixed)
+        let screen = try open()
+        // The Wi-Fi code, the second, has no action.
+        #expect(leadingTitles(screen) == [
+            "Paste to Safari", "Copy to Clipboard", "Copy QR Code 1 Text", "Open Link to example.com (QR Code 1)",
+            "Copy QR Code 3 Text", "Copy QR Code 4 Text",
+        ])
+        #expect(actionIDs(screen).filter { $0.contains("-code:") } == ["copy-code:0", "open-code:0", "copy-code:2", "copy-code:3"])
+    }
+
+    @Test func copyingACodeCopiesWhatItSays() throws {
+        _ = try recordImage(text: "", codes: Self.mixed)
+        _ = try open()
+        try openList(selecting: "copy-code:3")
+        model.performPrimary()
+        #expect(clipboard.writes == [.text("plain\u{202E}words")] && paster.pasted.isEmpty && opener.batches.isEmpty)
+        #expect(dismissals == 1)
+    }
+
+    @Test func openingACodeOpensItsLink() throws {
+        _ = try recordImage(text: "", codes: Self.mixed)
+        _ = try open()
+        try openList(selecting: "open-code:0")
+        model.performPrimary()
+        #expect(opener.batches == [[try #require(URL(string: "https://Example.com/a"))]])
+        #expect(clipboard.writes.isEmpty && dismissals == 1)
+    }
+
+    @Test func codeCommandsCheckTheClipAgain() throws {
+        let item = try recordImage(text: "", codes: Self.mixed)
+        let screen = try open()
+        // Withheld, not a plain link, out of range, not a number.
+        for command in ["copy-code:1", "open-code:1", "open-code:2", "open-code:3", "copy-code:4", "copy-code:-1", "copy-code:x", "open-code:"] {
+            screen.perform(command: command)
+        }
+        store.isEnabled = false
+        screen.perform(command: "copy-code:0")
+        screen.perform(command: "open-code:0")
+        store.isEnabled = true
+        store.setImageCodes([], forImageFile: try #require(item.imageFile))
+        screen.perform(command: "copy-code:0")
+        screen.perform(command: "open-code:0")
+        #expect(clipboard.writes.isEmpty && opener.batches.isEmpty && dismissals == 0)
+    }
+
+    @Test func aWithheldCodeAloneHasNoActions() throws {
+        _ = try recordImage(text: "", codes: ["WIFI:S:Harbour;P:hunter22;;"])
+        let screen = try open()
+        #expect(leadingTitles(screen) == ["Paste to Safari", "Copy to Clipboard"])
+    }
+
+    @Test func previewShowsCodesThenText() throws {
+        let item = try recordImage(text: nil)
+        let file = try #require(item.imageFile)
+        let screen = try open()
+        func preview(_ text: String?, _ codes: [String]?) -> String? {
+            store.setImageText(text, forImageFile: file)
+            store.setImageCodes(codes, forImageFile: file)
+            return screen.selectedItem.flatMap { screen.imagePreviewText(for: $0) }
+        }
+        #expect(screen.imagePreviewText(for: item) == nil)
+        for (text, codes) in [("", []), (nil, []), ("", nil), (nil, nil)] as [(String?, [String]?)] {
+            #expect(preview(text, codes) == nil)
+        }
+        #expect(preview(Self.words, []) == Self.words)
+        #expect(preview(Self.words, nil) == Self.words + "\n\nCut and Run could not check this image for QR codes.")
+        #expect(preview("", ["hello"]) == "QR code:\nhello")
+        #expect(preview(nil, ["https://Example.com/a"]) == "QR code, link to example.com:\nhttps://Example.com/a")
+        #expect(preview("", ["https://user@evil.example/"]) == """
+            QR code, an address Cut and Run will not open (it has a user name, unusual characters or more than 2,048 characters):
+            https://user@evil.example/
+            """)
+        #expect(preview(Self.words, Self.mixed) == """
+            QR code 1 of 4, link to example.com: https://Example.com/a
+            QR code 2 of 4: Wi-Fi network: Harbour (password not kept)
+            QR code 3 of 4, an address Cut and Run will not open (it has a user name, unusual characters or more than 2,048 characters): https://user@evil.example/
+            QR code 4 of 4: plain<U+202E>words
+
+            Text in the image:
+            zanzibar harbour
+            meeting
+            """)
     }
 
     @Test func unreadNoticeAndItsPlace() throws {
@@ -1297,10 +1446,10 @@ struct ClipboardScreenModelTests {
         model.query = "  "
         #expect(screen.unreadNotice == nil)
         model.query = "image"
-        let one = "The text in 1 image is not read yet, so search cannot find it. Older images are read while on power."
+        let one = "1 image is not read yet, so search cannot find its text or QR codes. Older images are read while on power."
         #expect(screen.unreadNotice == one && screen.notice == one)
         let second = try recordImage(width: 9, text: nil)
-        let two = one.replacingOccurrences(of: "1 image", with: "2 images")
+        let two = "2 images are not read yet, so search cannot find their text or QR codes. Older images are read while on power."
         #expect(screen.notice == two)
 
         for filter in ClipFilter.allCases {
@@ -1325,6 +1474,41 @@ struct ClipboardScreenModelTests {
         store.readsImageText = true
         store.isEnabled = false
         #expect(screen.notice == nil)
+    }
+
+    @Test func unreadNoticeSpeaksOfOneKindOfImage() throws {
+        // Two of each kind: neither read, only the codes read, only the text read.
+        let files = try (0..<6).map { try #require(try recordImage(width: 3 + $0, text: nil).imageFile) }
+        for file in files[2...3] { store.setImageCodes([], forImageFile: file) }
+        for file in files[4...5] { store.setImageText("", forImageFile: file) }
+        let screen = try open()
+        #expect(screen.unreadNotice == nil && power.reads == 0)
+        model.query = "image"
+        let end = " Older images are read while on power."
+        func finish(_ index: Int) {
+            store.setImageText("", forImageFile: files[index])
+            store.setImageCodes([], forImageFile: files[index])
+        }
+        #expect(store.unreadImageCounts == (2, 2, 2))
+        #expect(screen.unreadNotice == "2 images are not read yet, so search cannot find their text or QR codes." + end)
+        finish(0)
+        #expect(screen.unreadNotice == "1 image is not read yet, so search cannot find its text or QR codes." + end)
+        finish(1)
+        #expect(screen.unreadNotice == "The text in 2 images is not read yet, so search cannot find it." + end)
+        finish(2)
+        #expect(screen.unreadNotice == "The text in 1 image is not read yet, so search cannot find it." + end)
+        finish(3)
+        #expect(screen.unreadNotice == "The QR codes in 2 images are not read yet, so search cannot find them." + end)
+        finish(4)
+        let codes = "The QR codes in 1 image are not read yet, so search cannot find them."
+        #expect(screen.unreadNotice == codes + end)
+        power.kind = .battery
+        #expect(screen.unreadNotice == codes + " Older images wait: this Mac is on battery.")
+        power.kind = .lowPowerMode
+        #expect(screen.unreadNotice == codes + " Older images wait: Low Power Mode is on.")
+        finish(5)
+        let reads = power.reads
+        #expect(screen.unreadNotice == nil && power.reads == reads)
     }
 
     // MARK: Page keys and held Return

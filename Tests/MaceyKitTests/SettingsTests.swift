@@ -910,6 +910,16 @@ struct SettingsModelTests {
 
     // MARK: Clipboard limits
 
+    @Test func retentionNoteNamesTheOtherLimits() {
+        let limits = "history also stops at \(1_000.formatted()) unpinned copies, 25 MB of text and 1 GB of images."
+        #expect(model.clipboardRetentionNote == limits.replacingOccurrences(of: "history also", with: "History still"))
+        model.clipboardRetention = .oneYear
+        #expect(model.clipboardRetentionNote == "A copy can go before it is this old: " + limits)
+        clipboardStore.setLimit(.fiveThousand)
+        clipboardStore.setImageLimit(.tenGB)
+        #expect(model.clipboardRetentionNote == "A copy can go before it is this old: history also stops at \(5_000.formatted()) unpinned copies, 25 MB of text and 10 GB of images.")
+    }
+
     /// PNGs of nearly the same size with different bytes.
     private static let pngs = (3...6).map { ClipFixture.png(width: $0) }
 
@@ -1008,6 +1018,10 @@ struct SettingsModelTests {
         for (file, text) in zip(files, ["zanzibar", "", nil]) {
             clipboardStore.setImageText(text, forImageFile: file)
         }
+        #expect(model.clipboardImageTextCounts == (0, 4))
+        for (file, codes) in zip(files, [["zanzibar"], [], nil]) {
+            clipboardStore.setImageCodes(codes, forImageFile: file)
+        }
         #expect(model.clipboardImageTextCounts == (3, 4))
 
         model.clipboardImageText = false
@@ -1022,14 +1036,17 @@ struct SettingsModelTests {
     @Test func imageTextToggleStaysOnAndSaysWhyWhenTheTextCannotBeRemoved() throws {
         clipboardStore.isEnabled = true
         recordImages(0..<1)
-        clipboardStore.setImageText("zanzibar", forImageFile: try #require(clipboardStore.unreadImageFiles.first))
+        let image = try #require(clipboardStore.unreadImageFiles.first)
+        clipboardStore.setImageText("zanzibar", forImageFile: image)
+        clipboardStore.setImageCodes([], forImageFile: image)
         let file = clips.directory.appendingPathComponent("history.json")
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         #expect(model.clipboardImageTextNotice == nil)
 
         model.clipboardImageText = false
-        #expect(model.clipboardImageText && model.clipboardImageTextNotice != nil)
+        #expect(model.clipboardImageText)
+        #expect(model.clipboardImageTextNotice == "The clipboard history could not be saved, so what was already read was not removed and this stays on. Try again.")
         #expect(model.clipboardImageTextCounts == (1, 1))
         model.reload()
         #expect(model.clipboardImageTextNotice == nil)

@@ -20,6 +20,9 @@ public enum ClipboardCommand {
     public static let turnOff = "turn-off"
     public static let allowPaste = "allow-paste"
     public static let filterPrefix = "filter:"
+    /// Followed by the code's place in the clip's `imageCodes`.
+    public static let copyCodePrefix = "copy-code:"
+    public static let openCodePrefix = "open-code:"
 }
 
 /// State of the pushed Clipboard History screen: filter, query, selection and the paste target.
@@ -44,6 +47,7 @@ public final class ClipboardScreenModel: ScreenModel {
     @ObservationIgnored private let open: @MainActor ([URL]) -> Void
     @ObservationIgnored private let dismiss: @MainActor () -> Void
     @ObservationIgnored private let readImageText: @MainActor (String) -> Void
+    @ObservationIgnored private let imagePower: @MainActor () -> ImageReadingPower
     @ObservationIgnored let calendar: Calendar
     @ObservationIgnored let now: @MainActor () -> Date
 
@@ -83,6 +87,7 @@ public final class ClipboardScreenModel: ScreenModel {
         open: @escaping @MainActor ([URL]) -> Void,
         dismiss: @escaping @MainActor () -> Void,
         readImageText: @escaping @MainActor (String) -> Void,
+        imagePower: @escaping @MainActor () -> ImageReadingPower = { ImageTextReader.systemPower() },
         calendar: Calendar = .current,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
@@ -94,6 +99,7 @@ public final class ClipboardScreenModel: ScreenModel {
         self.open = open
         self.dismiss = dismiss
         self.readImageText = readImageText
+        self.imagePower = imagePower
         self.calendar = calendar
         self.now = now
         self.target = frontApps.current
@@ -147,14 +153,30 @@ public final class ClipboardScreenModel: ScreenModel {
         return "This clip has unsaved changes. Press Cmd \(item.isEditable ? "E" : "R") to continue."
     }
 
-    /// Says that a search cannot find the images whose text is not read yet.
+    /// Says that a search cannot find what is not read yet in some images, and when older images are read.
+    /// It speaks of one kind of unread image, so that it is true of every image it counts, and fits one line.
     public var unreadNotice: String? {
         guard store.isEnabled, filter == .all || filter == .images,
               !storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let count = store.unreadImageFiles.count
-        guard count > 0 else { return nil }
-        let images = count == 1 ? "1 image" : "\(count) images"
-        return "The text in \(images) is not read yet, so search cannot find it. Older images are read while on power."
+        func images(_ count: Int) -> String { count == 1 ? "1 image" : "\(count) images" }
+        let counts = store.unreadImageCounts
+        let missing: String
+        if counts.unread > 0 {
+            missing = images(counts.unread) + (counts.unread == 1
+                ? " is not read yet, so search cannot find its text or QR codes."
+                : " are not read yet, so search cannot find their text or QR codes.")
+        } else if counts.textOnly > 0 {
+            missing = "The text in \(images(counts.textOnly)) is not read yet, so search cannot find it."
+        } else if counts.codesOnly > 0 {
+            missing = "The QR codes in \(images(counts.codesOnly)) are not read yet, so search cannot find them."
+        } else {
+            return nil
+        }
+        switch imagePower() {
+        case .power: return missing + " Older images are read while on power."
+        case .battery: return missing + " Older images wait: this Mac is on battery."
+        case .lowPowerMode: return missing + " Older images wait: Low Power Mode is on."
+        }
     }
 
     public var notice: String? {
@@ -163,21 +185,53 @@ public final class ClipboardScreenModel: ScreenModel {
         return draftNotice ?? unreadNotice ?? accessNotice
     }
 
-    /// What the preview says about the text of an image that has none to show.
+    private static let codesUncheckedNote = "Cut and Run could not check this image for QR codes."
+
+    /// What the preview shows under an image: each QR code under a line that says what it is, then the text
+    /// read in the image. nil when there is neither.
+    public func imagePreviewText(for item: ClipItem) -> String? {
+        var blocks: [String] = []
+        if case .found(let codes) = item.imageCodesState {
+            var lines: [String] = []
+            for (index, code) in codes.enumerated() {
+                // Several codes start on lines of their own that count them, so that the first shows there are more.
+                let isOnly = codes.count == 1
+                let name = isOnly ? "QR code" : "QR code \(index + 1) of \(codes.count)"
+                lines.append(name + Self.codeKind(code) + (isOnly ? ":\n" : ": ") + code.displayText)
+            }
+            blocks.append(lines.joined(separator: "\n"))
+        }
+        if case .found(let text) = item.imageTextState {
+            blocks.append(blocks.isEmpty ? text : "Text in the image:\n" + text)
+            if item.imageCodesState == .unreadable { blocks.append(Self.codesUncheckedNote) }
+        }
+        return blocks.isEmpty ? nil : blocks.joined(separator: "\n\n")
+    }
+
+    private static func codeKind(_ code: ImageCode) -> String {
+        if let host = code.hostLabel { return ", link to \(host)" }
+        guard code.looksLikeWebAddress else { return "" }
+        return ", an address Cut and Run will not open (it has a user name, unusual characters or more than 2,048 characters)"
+    }
+
+    /// What the preview says about an image that has no text and no QR code to show.
     public func imageTextNote(for item: ClipItem) -> String? {
-        guard store.readsImageText else { return nil }
-        switch item.imageTextState {
-        case .notRead: return "Reading text…"
-        case .noText: return "No text found in this image"
-        case .unreadable: return "Cut and Run could not read the text in this image"
-        case .found, nil: return nil
+        guard store.readsImageText, let text = item.imageTextState, let codes = item.imageCodesState else { return nil }
+        switch (text, codes) {
+        case (.notRead, .notRead): return "Reading text and QR codes…"
+        case (.notRead, _): return "Reading text…"
+        case (_, .notRead): return "Reading QR codes…"
+        case (.found, _), (_, .found): return nil
+        case (.unreadable, _): return "Cut and Run could not read this image"
+        case (.noText, .unreadable): return "No text found. " + Self.codesUncheckedNote
+        case (.noText, .noCodes): return "No text or QR code found in this image"
         }
     }
 
-    /// Asks for the text of the image being shown when it was not read yet.
+    /// Asks for the text and QR codes of the image being shown when either was not read yet.
     public func requestImageText(for item: ClipItem) {
-        guard store.isEnabled, store.readsImageText, item.imageTextState == .notRead, let file = item.imageFile
-        else { return }
+        guard store.isEnabled, store.readsImageText, item.imageTextState == .notRead || item.imageCodesState == .notRead,
+              let file = item.imageFile else { return }
         readImageText(file)
     }
 
@@ -244,6 +298,7 @@ public final class ClipboardScreenModel: ScreenModel {
         if Self.hasImageText(item) {
             actions += imageTextActions
         }
+        actions += codeActions(item)
         actions.append(pinAction(item))
         if let open = openAction(item) {
             actions.append(open)
@@ -383,6 +438,10 @@ public final class ClipboardScreenModel: ScreenModel {
             if command.hasPrefix(ClipboardCommand.filterPrefix),
                let filter = ClipFilter(rawValue: String(command.dropFirst(ClipboardCommand.filterPrefix.count))) {
                 setFilter(filter)
+            } else if let code = selectedCode(command, prefix: ClipboardCommand.copyCodePrefix) {
+                clipboard.write(.text(code.text))
+            } else if let url = selectedCode(command, prefix: ClipboardCommand.openCodePrefix)?.webURL {
+                finishOpening([url])
             }
         }
     }
@@ -419,6 +478,36 @@ public final class ClipboardScreenModel: ScreenModel {
     /// Paste and copy the text read in an image, in Return's order.
     private var imageTextActions: [ResultAction] {
         verbActions(paste: "Paste Text", copy: "Copy Text", plainText: true)
+    }
+
+    /// Copy each QR code of an image, and open the ones that are plain web links. A code whose secret was not
+    /// kept has neither.
+    private func codeActions(_ item: ClipItem) -> [ResultAction] {
+        guard case .found(let codes) = item.imageCodesState else { return [] }
+        return codes.enumerated().flatMap { index, code -> [ResultAction] in
+            guard code.withheld != true else { return [] }
+            let several = codes.count > 1
+            let copyID = ClipboardCommand.copyCodePrefix + String(index)
+            var actions = [ResultAction(
+                id: copyID, title: several ? "Copy QR Code \(index + 1) Text" : "Copy QR Code Text",
+                effect: .dismissingCommand(copyID)
+            )]
+            if let host = code.hostLabel {
+                actions.append(command(
+                    ClipboardCommand.openCodePrefix + String(index),
+                    "Open Link to \(host)" + (several ? " (QR Code \(index + 1))" : "")
+                ))
+            }
+            return actions
+        }
+    }
+
+    /// The code `command` names after `prefix`, when history is on and the selected clip still has it.
+    private func selectedCode(_ command: String, prefix: String) -> ImageCode? {
+        guard command.hasPrefix(prefix), let index = Int(command.dropFirst(prefix.count)), store.isEnabled,
+              case .found(let codes)? = selectedItem?.imageCodesState, codes.indices.contains(index),
+              codes[index].withheld != true else { return nil }
+        return codes[index]
     }
 
     private var plainActions: [ResultAction] {

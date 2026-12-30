@@ -91,9 +91,10 @@ struct SettingsView: View {
             Section("Clipboard History") {
                 Picker("Keep unpinned copies", selection: $model.clipboardRetention) {
                     ForEach(ClipboardRetention.allCases, id: \.self) { retention in
-                        Text(retentionLabel(retention)).tag(retention)
+                        Text(retention.label).tag(retention)
                     }
                 }
+                caption(model.clipboardRetentionNote)
                 clipboardLimits
                 HStack {
                     Text("Excluded apps")
@@ -109,9 +110,9 @@ struct SettingsView: View {
                         Button("Remove") { model.setExcluded(false, bundleID: id) }
                     }
                 }
-                Toggle("Read text in images", isOn: $model.clipboardImageText)
+                Toggle("Read text and QR codes in images", isOn: $model.clipboardImageText)
                 if let notice = model.clipboardImageTextNotice { caption(notice) }
-                caption("Cut and Run reads the text in copied images on this Mac, so you can search for it and copy it. Nothing is sent anywhere. New copies are read at once, older images only while this Mac is on power. Turning this off removes the text already read.")
+                caption("Cut and Run reads the text and QR codes in copied images on this Mac, so you can search for them and copy them. Nothing is sent anywhere. The password in a Wi-Fi code and the secret in a login code are never kept. New copies are read at once, older images only while this Mac is on power. Turning this off removes what was read.")
                 if model.clipboardImageText {
                     let counts = model.clipboardImageTextCounts
                     LabeledContent("Images read") {
@@ -309,14 +310,6 @@ struct SettingsView: View {
             )
             Toggle("Cycle sizes when a half layout is repeated", isOn: $settings.cyclesSizes)
             caption("Repeating Left, Right, Top or Bottom Half steps through one half, two thirds and one third.")
-        }
-    }
-
-    private func retentionLabel(_ retention: ClipboardRetention) -> String {
-        switch retention {
-        case .noAgeLimit: return "No age limit"
-        case .oneDay: return "1 day"
-        default: return "\(retention.rawValue) days"
         }
     }
 

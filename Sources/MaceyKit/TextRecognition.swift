@@ -3,11 +3,22 @@ import ImageIO
 import MaceyCore
 import Vision
 
-/// Reads the text in an image file.
+/// Reads the text and the QR codes in an image file.
 public protocol TextRecognizing: Sendable {
     /// The text in the image file, one recognized line per line; "" when there is none. Throws when it
     /// cannot be read, or when a part of it cannot and the rest shows no text.
     func text(inImageAt url: URL) async throws -> String
+    /// What each QR code in the image says, each payload once, top to bottom; [] when there is none. Throws
+    /// when the image cannot be read, or when a part of it cannot and the rest shows no code. A payload can hold
+    /// a password: never log or store one, only give it to `ImageCode(payload:)`.
+    func codes(inImageAt url: URL) async throws -> [String]
+}
+
+/// One QR code as seen in one read of an image. `box` is in pixels of the image as read, with the origin at the
+/// top left.
+struct ImageCodeSighting: Equatable {
+    var payload: String
+    var box: CGRect
 }
 
 /// Reads text with Apple's Vision on this Mac. The image is read in overlapping tiles of at most
@@ -58,6 +69,88 @@ public struct VisionTextRecognizer: TextRecognizing {
         if text.isEmpty, let failure { throw failure }
         return text
     }
+
+    // MARK: QR codes
+
+    /// The longer side, in px, of the largest image Vision is given whole. A larger one costs memory: the whole
+    /// read of an 8000 x 6000 image drawn at this size takes no more than its tiles do.
+    static let wholeReadSide = 2_048
+
+    public func codes(inImageAt url: URL) async throws -> [String] {
+        try await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = Self.image(from: source) else {
+                throw Unreadable()
+            }
+            return try Self.codes(width: image.width, height: image.height) { tile, width, height in
+                try Self.sightings(in: image, drawnAt: CGSize(width: width, height: height), tile: tile)
+            }
+        }.value
+    }
+
+    /// The payloads of the QR codes in an image `width` x `height` px. `read` gives the codes in one tile of the
+    /// image drawn at the size it is passed, or in the whole image when `tile` is nil. A larger image than one
+    /// tile is read whole and in tiles, at full size and at a half, a quarter and so on until it fits one tile:
+    /// small codes show in the first tiles, codes the tiles cut in the later ones. A read that fails loses only
+    /// its own codes; its error is thrown when no code was found at all.
+    static func codes(
+        width: Int, height: Int, read: (_ tile: CGRect?, _ width: Int, _ height: Int) throws -> [ImageCodeSighting]
+    ) throws -> [String] {
+        var failure: (any Error)?
+        var seen: Set<String> = []
+        var found: [ImageCodeSighting] = []
+        func look(_ tile: CGRect?, _ drawnWidth: Int, _ drawnHeight: Int) {
+            do {
+                let scaleX = CGFloat(width) / CGFloat(drawnWidth), scaleY = CGFloat(height) / CGFloat(drawnHeight)
+                for sighting in try read(tile, drawnWidth, drawnHeight) where seen.insert(sighting.payload).inserted {
+                    let box = sighting.box.applying(CGAffineTransform(scaleX: scaleX, y: scaleY))
+                    found.append(ImageCodeSighting(payload: sighting.payload, box: box))
+                }
+            } catch {
+                failure = failure ?? error
+            }
+        }
+
+        let longer = max(width, height)
+        if longer <= wholeReadSide {
+            look(nil, width, height)
+        } else {
+            look(nil, max(1, width * wholeReadSide / longer), max(1, height * wholeReadSide / longer))
+        }
+        if longer > ImageTextLayout.tileSide {
+            var reduction = 1
+            while true {
+                let width = max(1, width / reduction), height = max(1, height / reduction)
+                for tile in ImageTextLayout.tiles(width: width, height: height) { look(tile, width, height) }
+                if max(width, height) <= ImageTextLayout.tileSide { break }
+                reduction *= 2
+            }
+        }
+        if found.isEmpty, let failure { throw failure }
+        return found.sorted { ($0.box.midY, $0.box.midX) < ($1.box.midY, $1.box.midX) }.map(\.payload)
+    }
+
+    /// One request for the QR codes in `tile` of `image` drawn at `size`, or in all of it when `tile` is nil.
+    private static func sightings(in image: CGImage, drawnAt size: CGSize, tile: CGRect?) throws -> [ImageCodeSighting] {
+        let area = tile ?? CGRect(origin: .zero, size: size)
+        let isDecodedImage = tile == nil && size == CGSize(width: image.width, height: image.height)
+        guard let bitmap = isDecodedImage ? image : Self.bitmap(of: image, drawnAt: size, in: area) else {
+            throw Unreadable()
+        }
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try VNImageRequestHandler(cgImage: bitmap).perform([request])
+        return (request.results ?? []).compactMap { observation in
+            guard let payload = observation.payloadStringValue else { return nil }
+            // Normalized to the area, with the origin at the bottom left.
+            let box = observation.boundingBox
+            return ImageCodeSighting(payload: payload, box: CGRect(
+                x: area.minX + box.minX * area.width, y: area.minY + (1 - box.maxY) * area.height,
+                width: box.width * area.width, height: box.height * area.height
+            ))
+        }
+    }
+
+    // MARK: Pixels
 
     /// The decoded image. nil when it cannot be decoded or is too large even at an eighth of its size.
     private static func image(from source: CGImageSource) -> CGImage? {

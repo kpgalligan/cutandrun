@@ -255,7 +255,7 @@ struct ClipboardView: View {
         case .image:
             VStack(spacing: Theme.clipImageTextGap) {
                 ClipImagePreview(id: item.id, url: screen.store.imageURL(for: item))
-                if case .found(let text) = item.imageTextState {
+                if let text = screen.imagePreviewText(for: item) {
                     Rectangle().fill(Theme.divider).frame(height: 1)
                     ClipTextPreview(screen: screen, id: item.id, text: text, monospaced: false)
                         .frame(height: Theme.clipImageTextHeight)

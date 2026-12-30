@@ -860,6 +860,40 @@ struct ClipboardStoreTests {
         #expect(store.history.items.isEmpty)
     }
 
+    // MARK: Age limits
+
+    @Test func aLongerAgeLimitRemovesNothing() {
+        var clock = now
+        let store = ClipboardStore(directory: fixture.directory, defaults: fixture.defaults, now: { clock })
+        store.isEnabled = true
+        store.retention = .ninetyDays
+        store.record(.text("old"), source: nil, at: now - 60 * 86_400)
+        store.record(.text("new"), source: nil, at: now)
+        // The first clip is now past the old limit, and nothing has looked since.
+        clock += 40 * 86_400
+        let revision = store.revision
+        store.retention = .sixMonths
+        #expect(store.history.items.map(\.text) == ["new", "old"] && store.revision == revision)
+        store.retention = .oneYear
+        store.retention = .noAgeLimit
+        #expect(store.history.items.count == 2 && store.revision == revision)
+
+        store.retention = .sixMonths
+        #expect(store.history.items.count == 2)
+        store.retention = .thirtyDays
+        #expect(store.history.items.isEmpty)
+    }
+
+    @Test func savedLongAgeLimitsLoad() {
+        for (days, retention) in [(184, ClipboardRetention.sixMonths), (366, .oneYear), (185, .noAgeLimit)] {
+            fixture.defaults.set(days, forKey: "clipboard.retentionDays")
+            #expect(makeStore().retention == retention)
+        }
+        let store = makeStore()
+        store.retention = .sixMonths
+        #expect(fixture.defaults.integer(forKey: "clipboard.retentionDays") == 184)
+    }
+
     // MARK: Text in images
 
     private var historyJSON: String {
@@ -889,7 +923,10 @@ struct ClipboardStoreTests {
         #expect(store.unreadImageFiles == [image])
 
         #expect(store.setImageText("words", forImageFile: image))
-        #expect(store.revision == 1 && store.unreadImageFiles.isEmpty)
+        #expect(store.revision == 1 && store.unreadImageFiles == [image])
+        #expect(store.unreadImageCounts == (0, 0, 1))
+        #expect(store.setImageCodes([], forImageFile: image))
+        #expect(store.revision == 2 && store.unreadImageFiles.isEmpty)
         let reloaded = makeStore()
         #expect(reloaded.history == store.history)
         #expect(reloaded.history.items[1].imageTextState == .found("words"))
@@ -933,14 +970,16 @@ struct ClipboardStoreTests {
 
         store.isEnabled = false
         #expect(store.unreadImageFiles.isEmpty && !store.setImageText("words", forImageFile: file))
+        #expect(store.unreadImageCounts == (0, 0, 0) && !store.setImageCodes(["a"], forImageFile: file))
         store.isEnabled = true
         store.readsImageText = false
         #expect(store.unreadImageFiles.isEmpty && !store.setImageText("words", forImageFile: file))
+        #expect(store.unreadImageCounts == (0, 0, 0) && !store.setImageCodes(["a"], forImageFile: file))
         store.readsImageText = true
-        #expect(store.revision == 1 && store.unreadImageFiles == [file])
+        #expect(store.revision == 1 && store.unreadImageFiles == [file] && store.unreadImageCounts == (1, 0, 0))
 
         store.remove(id: try #require(store.history.items.first?.id))
-        #expect(!store.setImageText("words", forImageFile: file))
+        #expect(!store.setImageText("words", forImageFile: file) && !store.setImageCodes(["a"], forImageFile: file))
         #expect(store.revision == 2 && store.history.items.isEmpty)
     }
 
@@ -961,6 +1000,41 @@ struct ClipboardStoreTests {
         store.readsImageText = true
         #expect(makeStore().readsImageText)
         #expect(store.revision == revision + 1 && store.unreadImageFiles == [imageName(1), imageName(0)])
+    }
+
+    /// Records `pngs[index]` with `payloads` as its codes and no text read.
+    private func recordCodes(_ index: Int, _ payloads: [String], in store: ClipboardStore) throws -> ClipItem {
+        recordImage(index, in: store)
+        #expect(store.setImageCodes(payloads, forImageFile: imageName(index)))
+        return try #require(store.history.items.first)
+    }
+
+    @Test func codesGoWithTheirClipAndTheSetting() throws {
+        let store = enabledStore()
+        let removed = try recordCodes(0, ["zanzibar"], in: store)
+        #expect(historyJSON.contains("zanzibar"))
+        #expect(makeStore().history.items.first?.imageCodesState == .found([ImageCode(text: "zanzibar")]))
+        store.remove(id: removed.id)
+        #expect(!historyJSON.isEmpty && !historyJSON.contains("zanzibar"))
+
+        _ = try recordCodes(0, ["zanzibar"], in: store)
+        #expect(store.delete(store.history.deletionPlan(.everything, now: now)) == .deleted(count: 1))
+        #expect(!historyJSON.contains("zanzibar"))
+
+        _ = try recordCodes(0, ["zanzibar"], in: store)
+        let revision = store.revision
+        store.readsImageText = false
+        #expect(store.revision == revision + 1 && !historyJSON.contains("zanzibar"))
+        #expect(store.history.items.map(\.imageCodesState) == [.notRead])
+    }
+
+    @Test func secretsInCodesAreNeverSaved() throws {
+        let store = enabledStore()
+        _ = try recordCodes(0, [
+            "WIFI:S:Harbour;P:hunter22;;", "OTPAUTH://totp/Example:me?secret=JBSWY3DPEHPK3PXP",
+        ], in: store)
+        #expect(historyJSON.contains("Harbour") && historyJSON.contains("Example:me"))
+        #expect(!historyJSON.contains("hunter22") && !historyJSON.contains("JBSWY3DPEHPK3PXP"))
     }
 
     @Test func imageTextStaysOnWhenItsTextCannotBeRemoved() throws {
@@ -1005,16 +1079,21 @@ struct ClipboardStoreTests {
         store.setImageText("words", forImageFile: imageName(0))
         recordImage(0, in: store)
         #expect(store.history.items.first?.imageTextState == .found("words"))
-        #expect(reported == [nil, imageName(0)])
+        // Its codes are not read.
+        #expect(reported == [nil, imageName(0), imageName(0)])
+        store.setImageCodes(["a"], forImageFile: imageName(0))
+        recordImage(0, in: store)
+        #expect(store.history.items.first?.imageCodesState == .found([ImageCode(text: "a")]))
+        #expect(reported.count == 3)
 
         store.readsImageText = false
         recordImage(1, in: store)
         store.isEnabled = false
         recordImage(2, in: store)
-        #expect(reported.count == 2)
+        #expect(reported.count == 3)
         store.isEnabled = true
         store.readsImageText = true
-        #expect(reported == [nil, imageName(0), nil, nil])
+        #expect(reported == [nil, imageName(0), imageName(0), nil, nil])
     }
 
     @Test func plainPayloadOfAnImageIsItsText() throws {

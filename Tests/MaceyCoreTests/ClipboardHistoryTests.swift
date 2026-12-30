@@ -36,6 +36,20 @@ struct ClipboardHistoryTests {
         #expect(text(" \n", at: now).snippetText == nil)
     }
 
+    @Test func longRetention() {
+        #expect(ClipboardRetention.allCases.map(\.rawValue) == [0, 1, 7, 30, 90, 184, 366])
+        #expect(ClipboardRetention.allCases.map(\.label) == [
+            "No age limit", "1 day", "7 days", "30 days", "90 days", "6 months", "1 year",
+        ])
+        for (retention, days) in [(ClipboardRetention.sixMonths, 184.0), (.oneYear, 366.0)] {
+            let exact = text("exact", at: now - day * days)
+            let recent = text("recent", at: now - day * days + 0.5)
+            var history = history([exact, recent])
+            #expect(history.removeExpired(retention: retention, now: now) == [exact])
+            #expect(history.items == [recent])
+        }
+    }
+
     @Test func moveToTopStaysWithinPinnedOrUnpinned() {
         var history = ClipboardHistory()
         let pinnedB = text("pinned b", at: now - day * 3, pinned: true)
@@ -214,6 +228,8 @@ struct ClipboardHistoryTests {
             needle.isEmpty || containsAsFoundation(item.text, needle)
                 || item.sourceApp.map { containsAsFoundation($0, needle) } == true
                 || item.name.map { containsAsFoundation($0, needle) } == true
+                || item.imageText.map { containsAsFoundation($0, needle) } == true
+                || item.imageCodes?.contains { containsAsFoundation($0.text, needle) } == true
                 || containsAsFoundation(item.kind.label, needle)
                 || containsAsFoundation(item.typeLabel, needle)
         }.map(\.id))
@@ -268,7 +284,7 @@ struct ClipboardHistoryTests {
             "\u{DF}", "\u{1E9E}", "\u{17F}", "\u{212A}", "\u{FB00}", "\u{FB01}", "\u{FB02}", "\u{FB03}", "\u{FB04}",
             "\u{FB05}", "\u{FB06}", "\u{E9}", "\u{C9}", "\u{301}", "\u{303}", "\u{FE0F}", "\u{20E3}", "\u{200D}",
             "\u{1F44D}", "\u{1F3FD}", "\u{130}", "\u{131}", "\u{37E}", "\u{1FEF}", "\u{600}", "\u{AD}", "\u{2019}",
-            "\u{2014}", "\u{A0}",
+            "\u{2014}", "\u{A0}", "\u{345}", "\u{1E9A}", "\u{2BE}", "\u{3B9}",
         ]
         var random = SeededGenerator(state: 42)
         func generated(_ length: ClosedRange<Int>, otherPercent: Int) -> String {
@@ -277,8 +293,20 @@ struct ClipboardHistoryTests {
                 return pieces.randomElement(using: &random)!
             }.joined()
         }
-        let clips = (0..<200).map { generated(0...40, otherPercent: [0, 5, 20, 60][$0 % 4]) }
-        let history = history(clips.map { text($0, at: now) })
+        let clips = (0..<420).map { generated(0...40, otherPercent: [0, 5, 20, 60][$0 % 4]) }
+        let history = history(clips.enumerated().map { index, words in
+            guard index % 10 >= 7 else { return text(words, at: now) }
+            // An image shows the clip's words as text or as one of its codes.
+            return ClipItem(
+                kind: .image, text: "", imageFile: "\(index).png",
+                imageText: index % 10 == 7 ? words : generated(0...10, otherPercent: 20),
+                imageCodes: (0..<index % 3).map { _ in ImageCode(text: generated(1...10, otherPercent: 20)) }
+                    + (index % 10 == 7 ? [] : [ImageCode(text: words)]),
+                copiedAt: now
+            )
+        })
+        // Clips with the same text are merged.
+        #expect(history.items.count >= 400)
         let queries = (0..<200).map { index -> String in
             switch index % 4 {
             case 0, 1:
@@ -741,7 +769,8 @@ struct ClipboardHistoryTests {
     }
 
     @Test func recopiedImageKeepsItsText() {
-        for read in [image("a.png", text: "words"), image("a.png", text: ""), image("a.png", text: nil, failed: true)] {
+        for var read in [image("a.png", text: "words"), image("a.png", text: ""), image("a.png", text: nil, failed: true)] {
+            read.imageCodes = []
             var history = history([read, text("b", at: now)])
             history.insert(image("a.png", at: now + 1))
             #expect(history.items.count == 2 && history.items[0].copiedAt == now + 1)
@@ -750,15 +779,108 @@ struct ClipboardHistoryTests {
         }
     }
 
+    private func image(_ name: String, text: String?, codes: [ImageCode]?, codesFailed: Bool? = nil) -> ClipItem {
+        ClipItem(
+            kind: .image, text: "", imageFile: name, imageText: text, imageCodes: codes, imageCodesFailed: codesFailed,
+            copiedAt: now
+        )
+    }
+
     @Test func unreadImagesAreListedNewestFirst() throws {
+        let failed = ClipItem(
+            kind: .image, text: "", imageFile: "failed.png", imageTextFailed: true, imageCodesFailed: true, copiedAt: now
+        )
         let items = [
-            image("c.png", at: now), image("read.png", text: "a"), image("b.png", at: now, pinned: true),
-            image("none.png", text: ""), text("t", at: now), image("c.png", at: now),
-            image("failed.png", text: nil, failed: true), image("a.png", at: now),
+            image("c.png", at: now), image("read.png", text: "a", codes: []), image("b.png", at: now, pinned: true),
+            image("none.png", text: "", codes: [ImageCode(text: "x")]), text("t", at: now), image("c.png", at: now),
+            image("codes.png", text: "a"), failed, image("a.png", at: now), image("text.png", text: nil, codes: []),
+            image("unchecked.png", text: nil, codes: nil, codesFailed: true), image("codes.png", text: "a"),
         ]
         let data = try JSONEncoder().encode(["items": items])
         let history = try JSONDecoder().decode(ClipboardHistory.self, from: data)
-        #expect(history.unreadImageFiles == ["c.png", "b.png", "a.png"])
+        #expect(history.unreadImageFiles == [
+            "c.png", "b.png", "codes.png", "a.png", "text.png", "unchecked.png",
+        ])
+        #expect(history.unreadImageCounts == (3, 2, 1))
+        #expect(ClipboardHistory().unreadImageCounts == (0, 0, 0))
+    }
+
+    @Test func setImageCodesChangesEveryClipWithTheFile() throws {
+        let items = [image("a.png", at: now), text("a.png", at: now), image("b.png", at: now), image("a.png", at: now)]
+        let data = try JSONEncoder().encode(["items": items])
+        var history = try JSONDecoder().decode(ClipboardHistory.self, from: data)
+
+        let payloads = ["https://example.com", " \n", "WIFI:S:Harbour;P:hunter22;;", "https://example.com"]
+        let codes = [
+            ImageCode(text: "https://example.com"),
+            ImageCode(text: "Wi-Fi network: Harbour (password not kept)", withheld: true),
+        ]
+        let changed = history.setImageCodes(payloads, forImageFile: "a.png")
+        #expect(changed)
+        #expect(history.items.map(\.imageCodesState) == [.found(codes), nil, .notRead, .found(codes)])
+        #expect(history.items[1] == items[1] && history.items[2] == items[2])
+        #expect(!String(decoding: try JSONEncoder().encode(history), as: UTF8.self).contains("hunter22"))
+
+        let again = history.setImageCodes(payloads, forImageFile: "a.png")
+        let unknown = history.setImageCodes(["x"], forImageFile: "c.png")
+        #expect(!again && !unknown)
+
+        history.setImageCodes(nil, forImageFile: "b.png")
+        #expect(history.items[2].imageCodesState == .unreadable && history.items[2].imageCodes == nil)
+        history.setImageCodes([" "], forImageFile: "b.png")
+        #expect(history.items[2].imageCodesState == .noCodes && history.items[2].imageCodesFailed == nil)
+
+        // Two Wi-Fi codes that differ only in the password become one.
+        history.setImageCodes(["WIFI:S:a;P:1;;", "WIFI:S:a;P:2;;"] + (0..<10).map(String.init), forImageFile: "b.png")
+        #expect(ClipboardHistory.maxImageCodes == 8)
+        #expect(history.items[2].imageCodes?.map(\.text) == ["Wi-Fi network: a (password not kept)"] + (0..<7).map(String.init))
+
+        let removed = history.removeImageText()
+        let removedAgain = history.removeImageText()
+        #expect(removed && !removedAgain)
+        #expect(history.items == items)
+    }
+
+    @Test func recopiedImageKeepsItsCodes() {
+        for read in [
+            image("a.png", text: "", codes: [ImageCode(text: "zanzibar")]), image("a.png", text: "", codes: []),
+            image("a.png", text: "", codes: nil, codesFailed: true),
+        ] {
+            var history = history([read, text("b", at: now)])
+            history.insert(image("a.png", at: now + 1))
+            #expect(history.items.count == 2 && history.items[0].imageCodesState == read.imageCodesState)
+            #expect(history.unreadImageFiles.isEmpty)
+        }
+    }
+
+    @Test func searchFindsCodesAndTheRowShowsThem() {
+        let codes = [
+            ImageCode(text: "ticket 5"), ImageCode(text: "https://Example.com/\u{202E}zanzibar"),
+            ImageCode(text: "Wi-Fi network: Harbour (password not kept)", withheld: true),
+        ]
+        let read = image("a.png", text: "words harbour", codes: codes)
+        let history = history([read, image("b.png", text: "words", codes: []), text("other", at: now)])
+        for query in ["ZANZIBAR", "example.com", "ticket", "password not"] {
+            #expect(listed(history, query) == [read.id] && reference(history, query) == [read.id])
+        }
+        #expect(listed(history, "ticket 5 https").isEmpty)
+        #expect(read.imageTextExcerpt(matching: " zanzibar ") == "QR code: https://Example.com/<U+202E>zanzibar")
+        // The text comes first.
+        #expect(read.imageTextExcerpt(matching: "harbour") == "words harbour")
+        #expect(read.imageTextExcerpt(matching: "zzqx") == nil && read.imageTextExcerpt(matching: " ") == nil)
+        let long = image("c.png", text: nil, codes: [ImageCode(text: String(repeating: "ab \n", count: 100))])
+        let excerpt = long.imageTextExcerpt(matching: "ab")
+        #expect(excerpt?.hasPrefix("QR code: ab ab ab") == true && (excerpt?.count ?? 0) <= 120)
+    }
+
+    @Test func textBudgetCountsCodes() {
+        let items = [
+            image("old.png", text: "\u{E9}", codes: [ImageCode(text: "\u{E9}"), ImageCode(text: "abc")]),
+            image("new.png", text: "b", codes: [ImageCode(text: "bbb")]),
+        ]
+        var history = history(items)
+        #expect(history.trim(unpinnedLimit: .max, textBudget: 11).isEmpty)
+        #expect(history.trim(unpinnedLimit: .max, textBudget: 10) == [items[0]])
     }
 
     @Test(arguments: [

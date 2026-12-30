@@ -55,7 +55,7 @@ public final class ClipboardStore {
 
     @ObservationIgnored let now: @MainActor () -> Date
     @ObservationIgnored var onCapturePolicyChange: (@MainActor () -> Void)?
-    /// Called with the file of a new image whose text is not read, and with nil when reading was turned on.
+    /// Called with the file of a new image that is not read in full, and with nil when reading was turned on.
     @ObservationIgnored var onUnreadImages: (@MainActor (String?) -> Void)?
     @ObservationIgnored private let imageBytes: @MainActor (ClipboardImageLimit) -> Int
     @ObservationIgnored private let directory: URL
@@ -79,7 +79,8 @@ public final class ClipboardStore {
         didSet {
             guard retention != oldValue else { return }
             defaults.set(retention.rawValue, forKey: Self.retentionKey)
-            pruneExpired()
+            // A longer limit removes nothing.
+            if oldValue == .noAgeLimit || retention.rawValue < oldValue.rawValue { pruneExpired() }
         }
     }
 
@@ -129,7 +130,8 @@ public final class ClipboardStore {
         }
     }
 
-    /// On by default. Turning it off removes the text already read; when that cannot be saved it stays on.
+    /// Whether text and QR codes in images are read. On by default. Turning it off removes what was read; when
+    /// that cannot be saved it stays on.
     public var readsImageText: Bool {
         get { storedReadsImageText }
         set {
@@ -304,9 +306,15 @@ public final class ClipboardStore {
         onUnreadImages?(file)
     }
 
-    /// The files of the images whose text is still to be read, newest first. Empty while nothing is read.
+    /// The files of the images whose text or QR codes are still to be read, newest first. Empty while nothing
+    /// is read.
     public var unreadImageFiles: [String] {
         isEnabled && readsImageText ? history.unreadImageFiles : []
+    }
+
+    /// The images still to be read, by what they lack. All 0 while nothing is read.
+    public var unreadImageCounts: (unread: Int, textOnly: Int, codesOnly: Int) {
+        isEnabled && readsImageText ? history.unreadImageCounts : (0, 0, 0)
     }
 
     /// Stores the text read in the image `file`, nil when it could not be read. Returns false when the
@@ -316,6 +324,16 @@ public final class ClipboardStore {
         guard isEnabled, readsImageText else { return false }
         var candidate = history
         guard candidate.setImageText(text, forImageFile: file) else { return false }
+        return commit(candidate)
+    }
+
+    /// Stores what the QR codes in the image `file` say, nil when it could not be checked. Returns false when
+    /// the result was dropped, because reading is off or the clip is gone, or changed nothing.
+    @discardableResult
+    public func setImageCodes(_ payloads: [String]?, forImageFile file: String) -> Bool {
+        guard isEnabled, readsImageText else { return false }
+        var candidate = history
+        guard candidate.setImageCodes(payloads, forImageFile: file) else { return false }
         return commit(candidate)
     }
 

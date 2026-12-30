@@ -1,11 +1,26 @@
 import Foundation
 
+/// How long unpinned clips are kept. The raw value is the days, as saved in the settings: never renumber one.
 public enum ClipboardRetention: Int, CaseIterable, Sendable {
     case noAgeLimit = 0
     case oneDay = 1
     case sevenDays = 7
     case thirtyDays = 30
     case ninetyDays = 90
+    /// The longest six calendar months.
+    case sixMonths = 184
+    /// A leap year.
+    case oneYear = 366
+
+    public var label: String {
+        switch self {
+        case .noAgeLimit: return "No age limit"
+        case .oneDay: return "1 day"
+        case .sevenDays, .thirtyDays, .ninetyDays: return "\(rawValue) days"
+        case .sixMonths: return "6 months"
+        case .oneYear: return "1 year"
+        }
+    }
 }
 
 /// How many unpinned clips are kept.
@@ -119,6 +134,8 @@ public enum ClipPayload: Hashable, Sendable {
 /// `rtfFile` and `htmlFile` are `<sha256>.rtf` and `<sha256>.html` for text copied with formatting.
 /// `imageText` is the text read in an image: nil when it was not read, empty when there was none.
 /// `imageTextFailed` is true when the image could not be read.
+/// `imageCodes` is what the QR codes in an image say: nil when they were not read, empty when there was none.
+/// `imageCodesFailed` is true when the image could not be checked for them.
 /// `name` is what the user called the clip, nil when it has no name.
 /// `copiedAt` is when the clip was last copied or pasted. `recordedAt` is when its content was last copied,
 /// nil for a clip saved by 0.1.3 or earlier.
@@ -133,6 +150,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
     public var htmlFile: String?
     public var imageText: String?
     public var imageTextFailed: Bool?
+    public var imageCodes: [ImageCode]?
+    public var imageCodesFailed: Bool?
     public var name: String?
     public var sourceApp: String?
     public var copiedAt: Date
@@ -150,6 +169,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         htmlFile: String? = nil,
         imageText: String? = nil,
         imageTextFailed: Bool? = nil,
+        imageCodes: [ImageCode]? = nil,
+        imageCodesFailed: Bool? = nil,
         name: String? = nil,
         sourceApp: String? = nil,
         copiedAt: Date,
@@ -166,6 +187,8 @@ public struct ClipItem: Codable, Hashable, Identifiable, Sendable {
         self.htmlFile = htmlFile
         self.imageText = imageText
         self.imageTextFailed = imageTextFailed
+        self.imageCodes = imageCodes
+        self.imageCodesFailed = imageCodesFailed
         self.name = name
         self.sourceApp = sourceApp
         self.copiedAt = copiedAt
@@ -179,6 +202,14 @@ public enum ImageTextState: Hashable, Sendable {
     case notRead
     case found(String)
     case noText
+    case unreadable
+}
+
+/// What is known about the QR codes in an image clip. No case may be called `none`: `imageCodesState` is optional.
+public enum ImageCodesState: Hashable, Sendable {
+    case notRead
+    case found([ImageCode])
+    case noCodes
     case unreadable
 }
 
@@ -305,12 +336,22 @@ extension ClipItem {
         return imageText == nil ? .notRead : .noText
     }
 
+    /// nil for clips that are not images.
+    public var imageCodesState: ImageCodesState? {
+        guard kind == .image else { return nil }
+        if let imageCodes, !imageCodes.isEmpty { return .found(imageCodes) }
+        if imageCodesFailed == true { return .unreadable }
+        return imageCodes == nil ? .notRead : .noCodes
+    }
+
     /// The part of an image's text around the first match of `query`, on one line of at most
-    /// `rowTitleLimit` characters, starting at a word where it can. nil when the text does not contain `query`.
+    /// `rowTitleLimit` characters, starting at a word where it can. Without a match there, the start of the
+    /// first QR code that contains `query`. nil when neither does.
     public func imageTextExcerpt(matching query: String) -> String? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty, case .found(let text) = imageTextState,
-              let match = text.range(of: needle, options: .caseInsensitive) else { return nil }
+        guard !needle.isEmpty else { return nil }
+        guard case .found(let text) = imageTextState,
+              let match = text.range(of: needle, options: .caseInsensitive) else { return codeExcerpt(matching: needle) }
         var start = text.index(match.lowerBound, offsetBy: -Self.excerptLead, limitedBy: text.startIndex)
             ?? text.startIndex
         guard start > text.startIndex else { return Self.collapsedPrefix(text[...], Self.rowTitleLimit) }
@@ -322,9 +363,17 @@ extension ClipItem {
         return "…" + Self.collapsedPrefix(text[start...], Self.rowTitleLimit - 1)
     }
 
+    private func codeExcerpt(matching needle: String) -> String? {
+        guard case .found(let codes) = imageCodesState,
+              let code = codes.first(where: { $0.text.range(of: needle, options: .caseInsensitive) != nil })
+        else { return nil }
+        let prefix = "QR code: "
+        return prefix + Self.collapsedPrefix(code.displayText[...], Self.rowTitleLimit - prefix.count)
+    }
+
     /// UTF-8 bytes of text this clip counts against the text budget.
     fileprivate var textBytes: Int {
-        text.utf8.count + (imageText?.utf8.count ?? 0)
+        text.utf8.count + (imageText?.utf8.count ?? 0) + (imageCodes?.reduce(0) { $0 + $1.text.utf8.count } ?? 0)
     }
 
     public var filePaths: [String] {
@@ -600,7 +649,7 @@ extension ClipClassifier {
 }
 
 /// A search query, matched as `range(of:options: .caseInsensitive)` matches it but faster on ASCII text.
-private struct ClipNeedle {
+private struct ClipNeedle: Sendable {
     private let text: String
     /// The query's bytes with A-Z as a-z; nil when every field must go to `range(of:)`.
     private let folded: [UInt8]?
@@ -763,11 +812,13 @@ public struct ClipDeletionPlan: Equatable, Sendable {
 /// Recorded copies, newest first. `insert` keeps the unpinned items within a count and a text budget.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
     public static let unpinnedLimit = ClipboardLimit.default.rawValue
-    /// UTF-8 bytes of unpinned `text` and `imageText`.
+    /// UTF-8 bytes of unpinned `text`, `imageText` and `imageCodes`.
     public static let textBudgetBytes = 25_000_000
     public static let maxTextLength = 100_000
     /// Characters kept of the text in one image.
     public static let maxImageTextLength = 30_000
+    /// QR codes kept of one image.
+    public static let maxImageCodes = 8
     /// Characters kept of a clip's name.
     public static let maxNameLength = 120
 
@@ -778,7 +829,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     }
 
     /// Puts `item` first, merging it with an earlier copy of the same content. The merged item keeps
-    /// only the earlier id, name, pin and text read from the image, so formatting the new copy lacks is gone.
+    /// only the earlier id, name, pin and what was read in the image, so formatting the new copy lacks is gone.
     /// Returns the unpinned items dropped to stay within the limits.
     @discardableResult
     public mutating func insert(
@@ -800,6 +851,8 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                 htmlFile: item.htmlFile,
                 imageText: existing.imageText,
                 imageTextFailed: existing.imageTextFailed,
+                imageCodes: existing.imageCodes,
+                imageCodesFailed: existing.imageCodesFailed,
                 name: existing.name,
                 sourceApp: item.sourceApp,
                 copiedAt: item.copiedAt,
@@ -888,16 +941,30 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return nil
     }
 
-    // MARK: Text in images
+    // MARK: Text and codes in images
 
-    /// The files of the images whose text was not read yet, newest first, each once.
+    /// The files of the images whose text or QR codes were not read yet, newest first, each once.
     public var unreadImageFiles: [String] {
         var seen: Set<String> = []
         return items.compactMap { item in
-            guard item.imageTextState == .notRead, let file = item.imageFile, seen.insert(file).inserted
-            else { return nil }
+            guard item.imageTextState == .notRead || item.imageCodesState == .notRead,
+                  let file = item.imageFile, seen.insert(file).inserted else { return nil }
             return file
         }
+    }
+
+    /// Image files not read in full, each once: `unread` lacks its text and its QR codes, `textOnly` only its
+    /// text, `codesOnly` only its codes.
+    public var unreadImageCounts: (unread: Int, textOnly: Int, codesOnly: Int) {
+        var text: Set<String> = []
+        var codes: Set<String> = []
+        for item in items {
+            guard let file = item.imageFile else { continue }
+            if item.imageTextState == .notRead { text.insert(file) }
+            if item.imageCodesState == .notRead { codes.insert(file) }
+        }
+        let unread = text.intersection(codes).count
+        return (unread, text.count - unread, codes.count - unread)
     }
 
     /// Stores the text read in the image `file` with every clip that uses it; nil when it could not be
@@ -918,13 +985,42 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return changed
     }
 
-    /// Makes every image unread again. Returns whether a clip changed.
+    /// Stores what the QR codes in the image `file` say with every clip that uses it. `payloads` are the raw
+    /// contents, of which `ImageCode` leaves the secrets out; nil when the image could not be checked. Returns
+    /// whether a clip changed.
+    @discardableResult
+    public mutating func setImageCodes(_ payloads: [String]?, forImageFile file: String) -> Bool {
+        let kept = payloads.map { payloads in
+            var codes: [ImageCode] = []
+            for payload in payloads where codes.count < Self.maxImageCodes {
+                guard let code = ImageCode(payload: payload), !codes.contains(code) else { continue }
+                codes.append(code)
+            }
+            return codes
+        }
+        let failed: Bool? = kept == nil ? true : nil
+        var changed = false
+        for index in items.indices where items[index].kind == .image && items[index].imageFile == file {
+            guard items[index].imageCodes != kept || items[index].imageCodesFailed != failed else { continue }
+            items[index].imageCodes = kept
+            items[index].imageCodesFailed = failed
+            changed = true
+        }
+        return changed
+    }
+
+    /// Makes every image unread again, its text and its QR codes. Returns whether a clip changed.
     @discardableResult
     public mutating func removeImageText() -> Bool {
         var changed = false
-        for index in items.indices where items[index].imageText != nil || items[index].imageTextFailed != nil {
+        for index in items.indices {
+            let item = items[index]
+            guard item.imageText != nil || item.imageTextFailed != nil || item.imageCodes != nil
+                || item.imageCodesFailed != nil else { continue }
             items[index].imageText = nil
             items[index].imageTextFailed = nil
+            items[index].imageCodes = nil
+            items[index].imageCodesFailed = nil
             changed = true
         }
         return changed
@@ -1006,17 +1102,7 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     public func sections(query: String, filter: ClipFilter, now: Date, calendar: Calendar) -> [ClipSection] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let needle = trimmed.isEmpty ? nil : ClipNeedle(trimmed)
-        let emailLabelMatches = needle?.matches(ClipClassifier.emailLabel) == true
-        let kept = items.filter { item in
-            guard filter.matches(item) else { return false }
-            guard let needle else { return true }
-            return needle.matches(item.text)
-                || item.name.map(needle.matches) == true
-                || item.imageText.map(needle.matches) == true
-                || item.sourceApp.map(needle.matches) == true
-                || needle.matches(item.kind.label)
-                || (emailLabelMatches && item.isEmailAddress)
-        }
+        let kept = needle.map { matching($0, filter: filter) } ?? items.filter(filter.matches)
         let days = ClipDays(now: now, calendar: calendar)
 
         var pinned: [ClipItem] = []
@@ -1040,5 +1126,34 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
             ClipSection(title: "Yesterday", items: yesterday),
             ClipSection(title: "Earlier", items: earlier),
         ].filter { !$0.items.isEmpty }
+    }
+
+    /// The items `filter` and `needle` keep, in their order. Decided on several cores, because a query that is
+    /// not ASCII sends every field to `range(of:options:)`, which is slow. Nothing faster finds the same.
+    private func matching(_ needle: ClipNeedle, filter: ClipFilter) -> [ClipItem] {
+        let items = items
+        let emailLabelMatches = needle.matches(ClipClassifier.emailLabel)
+        let chunk = 16
+        let keeps = [Bool](unsafeUninitializedCapacity: items.count) { buffer, count in
+            buffer.initialize(repeating: false)
+            // Each iteration writes only its own elements.
+            nonisolated(unsafe) let results = buffer
+            DispatchQueue.concurrentPerform(iterations: (items.count + chunk - 1) / chunk) { index in
+                for index in index * chunk..<min(items.count, (index + 1) * chunk) {
+                    let item = items[index]
+                    results[index] = filter.matches(item) && (
+                        needle.matches(item.text)
+                            || item.name.map(needle.matches) == true
+                            || item.imageText.map(needle.matches) == true
+                            || item.imageCodes?.contains { needle.matches($0.text) } == true
+                            || item.sourceApp.map(needle.matches) == true
+                            || needle.matches(item.kind.label)
+                            || (emailLabelMatches && item.isEmailAddress)
+                    )
+                }
+            }
+            count = items.count
+        }
+        return zip(items, keeps).compactMap { $1 ? $0 : nil }
     }
 }

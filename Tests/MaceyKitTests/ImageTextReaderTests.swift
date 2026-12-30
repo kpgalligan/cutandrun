@@ -6,12 +6,17 @@ import Testing
 
 @MainActor
 struct ImageTextReaderTests {
-    /// Records the files it is asked to read. Gives `texts[file]`, or "read" when there is none.
+    /// Records the files it is asked to read. Gives `texts[file]`, or "read" when there is none, and
+    /// `payloads[file]`, or no code.
     @MainActor
     final class StubRecognizer: TextRecognizing {
         private(set) var files: [String] = []
+        private(set) var codeFiles: [String] = []
         var texts: [String: String] = [:]
+        var payloads: [String: [String]] = [:]
         var failing: Set<String> = []
+        /// Called with each file before its codes are given.
+        var onCodes: ((String) -> Void)?
         /// While true every call waits for `release()`.
         var holds = false
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -22,6 +27,14 @@ struct ImageTextReaderTests {
             if holds { await withCheckedContinuation { held.append($0) } }
             if failing.contains(file) { throw CocoaError(.fileReadCorruptFile) }
             return texts[file] ?? "read"
+        }
+
+        func codes(inImageAt url: URL) async throws -> [String] {
+            let file = url.lastPathComponent
+            codeFiles.append(file)
+            onCodes?(file)
+            if failing.contains(file) { throw CocoaError(.fileReadCorruptFile) }
+            return payloads[file] ?? []
         }
 
         func release() {
@@ -94,6 +107,10 @@ struct ImageTextReaderTests {
         store.history.items.first { $0.imageFile == name(index) }?.imageTextState
     }
 
+    private func codes(_ index: Int) -> ImageCodesState? {
+        store.history.items.first { $0.imageFile == name(index) }?.imageCodesState
+    }
+
     /// Lets other tasks run until `condition` holds.
     private func wait(until condition: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
         let deadline = Date() + 60
@@ -155,7 +172,8 @@ struct ImageTextReaderTests {
         try FileManager.default.removeItem(at: fixture.imagesDirectory.appendingPathComponent(name(2)))
         await reader.settled()
         #expect((0...2).map(state) == [.noText, .unreadable, .unreadable])
-        #expect(recognizer.files == [1, 0].map(name))
+        #expect((0...2).map(codes) == [.noCodes, .unreadable, .unreadable])
+        #expect(recognizer.files == [1, 0].map(name) && recognizer.codeFiles == recognizer.files)
 
         for index in 0...2 {
             reader.read(selected: name(index))
@@ -163,7 +181,97 @@ struct ImageTextReaderTests {
             reader.read(newCopy: name(index))
             await reader.settled()
         }
-        #expect(recognizer.files.count == 2)
+        #expect(recognizer.files.count == 2 && recognizer.codeFiles.count == 2)
+    }
+
+    // MARK: Codes
+
+    @Test func newCopyGetsItsCodesAndItsText() async {
+        connect()
+        recognizer.payloads[name(0)] = ["https://example.com", "WIFI:S:Harbour;P:hunter22;;"]
+        record(0)
+        let revision = store.revision
+        await reader.settled()
+        #expect(recognizer.codeFiles == [name(0)] && recognizer.files == [name(0)])
+        #expect(codes(0) == .found([
+            ImageCode(text: "https://example.com"),
+            ImageCode(text: "Wi-Fi network: Harbour (password not kept)", withheld: true),
+        ]))
+        #expect(state(0) == .found("read") && store.revision == revision + 2)
+    }
+
+    @Test func anImageIsReadOnlyForWhatItLacks() async {
+        for index in 0...1 { record(index) }
+        store.setImageText("earlier", forImageFile: name(0))
+        store.setImageCodes(["earlier"], forImageFile: name(1))
+        for index in 0...1 {
+            reader.read(selected: name(index))
+            await reader.settled()
+        }
+        #expect(recognizer.codeFiles == [name(0)] && recognizer.files == [name(1)])
+        #expect(state(0) == .found("earlier") && codes(0) == .noCodes)
+        #expect(state(1) == .found("read") && codes(1) == .found([ImageCode(text: "earlier")]))
+        #expect(store.unreadImageFiles.isEmpty)
+    }
+
+    @Test func olderImagesWithTheirTextGetTheirCodes() async {
+        for index in 0...1 {
+            record(index)
+            store.setImageText("earlier", forImageFile: name(index))
+        }
+        power.isOn = true
+        await openBacklog()
+        await wait(until: { store.unreadImageFiles.isEmpty })
+        await reader.settled()
+        #expect(recognizer.codeFiles == [1, 0].map(name) && recognizer.files.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func textIsNotReadWhenReadingStopsDuringTheCodes(deleted: Bool) async throws {
+        connect()
+        record(0)
+        let id = try #require(store.history.items.first?.id)
+        recognizer.onCodes = { [store] _ in
+            if deleted { store.remove(id: id) } else { store.readsImageText = false }
+        }
+        await reader.settled()
+        #expect(recognizer.codeFiles == [name(0)] && recognizer.files.isEmpty)
+        #expect(codes(0) == (deleted ? nil : .notRead) && state(0) == (deleted ? nil : .notRead))
+    }
+
+    /// Only a file edited by hand holds two clips with one image. The reader must not come back to it for ever.
+    @Test func anImageWhoseFirstClipIsReadIsLeft() async throws {
+        let clips = [true, false].map { read in
+            ClipItem(
+                kind: .image, text: "", imageFile: name(0), imageText: read ? "a" : nil, imageCodes: read ? [] : nil,
+                copiedAt: now
+            )
+        }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(["items": clips]).write(to: fixture.directory.appendingPathComponent("history.json"))
+        let store = ClipboardStore(directory: fixture.directory, defaults: fixture.defaults)
+        store.isEnabled = true
+        let reader = ImageTextReader(store: store, recognizer: recognizer, onPower: { true }, sleep: { _ in })
+        #expect(store.unreadImageFiles == [name(0)])
+        reader.start()
+        for _ in 0..<50 { await Task.yield() }
+        await reader.settled()
+        #expect(recognizer.files.isEmpty && recognizer.codeFiles.isEmpty)
+    }
+
+    /// The text read before the clip was deleted is kept for the new copy, whose codes must still be read.
+    @Test func imageCopiedAgainWhileItsTextIsReadGetsItsCodes() async throws {
+        connect()
+        recognizer.holds = true
+        record(0)
+        await wait(until: { recognizer.files.count == 1 })
+        store.remove(id: try #require(store.history.items.first?.id))
+        record(0)
+        #expect(codes(0) == .notRead)
+        recognizer.release()
+        await reader.settled()
+        #expect(recognizer.codeFiles == [0, 0].map(name) && recognizer.files == [name(0)])
+        #expect(codes(0) == .noCodes && state(0) == .found("read"))
     }
 
     // MARK: Older images
@@ -322,8 +430,8 @@ struct ImageTextReaderTests {
         reader.read(newCopy: name(0))
         for _ in 0..<20 { await Task.yield() }
         await reader.settled()
-        #expect(recognizer.files.isEmpty && sleep.waiting == 0)
-        #expect(state(0) == .notRead)
+        #expect(recognizer.files.isEmpty && recognizer.codeFiles.isEmpty && sleep.waiting == 0)
+        #expect(state(0) == .notRead && codes(0) == .notRead)
     }
 
     @Test func imagesAreReadAgainAfterTheSettingComesBack() async {
@@ -385,8 +493,9 @@ struct ImageTextReaderTests {
         await reader.settled()
         record(1)
         await reader.settled()
-        #expect(recognizer.files == [0, 1].map(name))
+        #expect(recognizer.files == [0, 1].map(name) && recognizer.codeFiles == recognizer.files)
         #expect(state(0) == .notRead && state(1) == .found("read"))
+        #expect(codes(0) == .notRead && codes(1) == .noCodes)
         #expect(sleep.waiting == 0)
     }
 
@@ -399,6 +508,18 @@ struct ImageTextReaderTests {
         }
         let first = ImageTextReader.systemOnPower()
         #expect(ImageTextReader.systemOnPower() == first)
+    }
+
+    @Test func powerKinds() {
+        for (source, normal, lowPower) in [
+            ("AC Power", ImageReadingPower.power, ImageReadingPower.lowPowerMode), (nil, .power, .lowPowerMode),
+            ("Battery Power", .battery, .battery), ("UPS Power", .battery, .battery),
+        ] {
+            for (mode, expected) in [(false, normal), (true, lowPower)] {
+                #expect(ImageTextReader.power(source: source, lowPowerMode: mode) == expected)
+                #expect(ImageTextReader.onPower(source: source, lowPowerMode: mode) == (expected == .power))
+            }
+        }
     }
 }
 

@@ -336,6 +336,14 @@ public final class SettingsModel {
         set { clipboardStore.retention = newValue }
     }
 
+    /// Says that the other limits still apply, so that an age is not read as a promise.
+    public var clipboardRetentionNote: String {
+        let limits = "\(clipboardLimit.rawValue.formatted()) unpinned copies, 25 MB of text and \(clipboardImageLimit.rawValue) GB of images."
+        return clipboardRetention == .noAgeLimit
+            ? "History still stops at " + limits
+            : "A copy can go before it is this old: history also stops at " + limits
+    }
+
     public var clipboardLimit: ClipboardLimit {
         clipboardStore.limit
     }
@@ -344,24 +352,24 @@ public final class SettingsModel {
         clipboardStore.imageLimit
     }
 
-    /// Stays on, with `clipboardImageTextNotice` set, when turning it off could not remove the text.
+    /// Stays on, with `clipboardImageTextNotice` set, when turning it off could not remove what was read.
     public var clipboardImageText: Bool {
         get { clipboardStore.readsImageText }
         set {
             clipboardImageTextNotice = nil
             clipboardStore.readsImageText = newValue
             if clipboardStore.readsImageText != newValue {
-                clipboardImageTextNotice = "The clipboard history could not be saved, so the text already read was not removed and this stays on. Try again."
+                clipboardImageTextNotice = "The clipboard history could not be saved, so what was already read was not removed and this stays on. Try again."
             }
         }
     }
 
     public private(set) var clipboardImageTextNotice: String?
 
-    /// Image clips whose text was read, or that could not be read, and all image clips.
+    /// Image clips whose text and QR codes were read, or could not be read, and all image clips.
     public var clipboardImageTextCounts: (read: Int, total: Int) {
-        let states = clipboardStore.history.items.compactMap(\.imageTextState)
-        return (states.filter { $0 != .notRead }.count, states.count)
+        let images = clipboardStore.history.items.filter { $0.kind == .image }
+        return (images.filter { $0.imageTextState != .notRead && $0.imageCodesState != .notRead }.count, images.count)
     }
 
     public private(set) var pendingClipboardChange: PendingClipboardChange?
