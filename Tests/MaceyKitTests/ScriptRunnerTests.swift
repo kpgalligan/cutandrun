@@ -126,20 +126,21 @@ struct ScriptRunnerTests {
         #expect(output.truncated)
     }
 
+    /// Goes by the script's own marks, never by how fast it starts: on the CI runner that can take seconds.
     @Test(arguments: [true, false])
     func stopsForegroundChild(cancel: Bool) async throws {
         let fixture = try ScriptFixture()
         defer { fixture.remove() }
         let entry = try fixture.write("""
             echo $$ > leader
-            /bin/sh -c 'trap "" TERM; touch ready; sleep 3; touch delayed'
+            /bin/sh -c 'trap "" TERM; echo $$ > child; touch ready; sleep 60; touch delayed'
             touch finished
             """)
-        let runner = ScriptRunner(timeout: .seconds(cancel ? 6 : 1))
-        let start = ContinuousClock.now
+        let runner = ScriptRunner(timeout: .seconds(cancel ? 60 : 8))
         let task = Task { try await runner.run(entry, in: fixture.directory, arguments: [""]) }
         defer { task.cancel() }
-        while !fixture.exists("ready"), ContinuousClock.now < start + .milliseconds(900) {
+        let start = ContinuousClock.now
+        while !fixture.exists("ready"), ContinuousClock.now < start + .seconds(30) {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(fixture.exists("ready"))
@@ -151,14 +152,25 @@ struct ScriptRunnerTests {
             let result = try await task.value
             #expect(result.end == .timedOut)
         }
-        #expect(ContinuousClock.now < start + .seconds(2))
-        let leader = try String(contentsOf: fixture.directory.appendingPathComponent("leader"), encoding: .utf8)
-        let pid = try #require(Int32(leader.trimmingCharacters(in: .whitespacesAndNewlines)))
-        #expect(kill(pid, 0) == -1)
-        #expect(errno == ESRCH)
-        try await Task.sleep(until: ready + .milliseconds(3500), clock: .continuous)
+        // Long before the child would have ended by itself.
+        #expect(ContinuousClock.now < ready + .seconds(40))
+        for name in ["leader", "child"] {
+            let text = try String(contentsOf: fixture.directory.appendingPathComponent(name), encoding: .utf8)
+            let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            #expect(try await isGone(pid), "\(name) is still running")
+        }
         #expect(!fixture.exists("delayed"))
         #expect(!fixture.exists("finished"))
+    }
+
+    /// Waits for launchd to collect a process whose parent was killed too.
+    private func isGone(_ pid: Int32) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if kill(pid, 0) == -1, errno == ESRCH { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     @Test func threeLiteralArguments() async throws {

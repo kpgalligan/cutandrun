@@ -523,107 +523,113 @@ struct ImageTextReaderTests {
     }
 }
 
-/// Runs Apple's Vision on images made here.
-struct TextRecognitionTests {
-    private func file(_ data: Data) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MaceyText-\(UUID().uuidString).png")
-        try data.write(to: url)
-        return url
-    }
+/// The suites that run Apple's Vision, one test at a time. Each read keeps several cores busy, and the CI runner
+/// has three: side by side they starve the tests that wait for something.
+@Suite(.serialized) enum VisionTests {}
 
-    /// A white 480 x 320 PNG with `text` in 24 pt black.
-    private func png(_ text: String) throws -> Data {
-        try png(width: 480, height: 320, background: .white, color: .black, lines: [(text, NSPoint(x: 40, y: 150))])
-    }
-
-    /// A PNG with each line in the 24 pt system font, its lower left corner at the point (origin at the bottom
-    /// left).
-    private func png(
-        width: Int, height: Int, background: NSColor, color: NSColor, lines: [(text: String, at: NSPoint)]
-    ) throws -> Data {
-        let rep = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ))
-        let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = context
-        background.setFill()
-        NSRect(x: 0, y: 0, width: width, height: height).fill()
-        for line in lines {
-            (line.text as NSString).draw(
-                at: line.at, withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: color]
-            )
+extension VisionTests {
+    /// Runs Apple's Vision on images made here.
+    struct TextRecognitionTests {
+        private func file(_ data: Data) throws -> URL {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("MaceyText-\(UUID().uuidString).png")
+            try data.write(to: url)
+            return url
         }
-        context.flushGraphics()
-        return try #require(rep.representation(using: .png, properties: [:]))
-    }
 
-    @Test func readsTextInAnImage() async throws {
-        let recognizer = VisionTextRecognizer()
-        let words = try file(try png("zanzibar harbour meeting"))
-        let blank = try file(try png(""))
-        let garbage = try file(Data((0..<4_096).map { _ in UInt8.random(in: 0...255) }))
-        defer { [words, blank, garbage].forEach { try? FileManager.default.removeItem(at: $0) } }
-        #expect(try await recognizer.text(inImageAt: words).contains("zanzibar harbour meeting"))
-        #expect(try await recognizer.text(inImageAt: blank) == "")
-        await #expect(throws: (any Error).self) { try await recognizer.text(inImageAt: garbage) }
-    }
-
-    private struct TileFailed: Error {}
-
-    /// The text of a 2000 x 900 image, tiles at x 0, 603 and 1205, whose tiles show one line each.
-    /// `lines` and `failing` are by the tile's x; the read at 1/8 size gives `reduced`.
-    private func text(
-        _ lines: [CGFloat: String], height: CGFloat = 20, failing: Set<CGFloat> = [],
-        reduced: () throws -> [ImageTextFragment] = { [] }
-    ) throws -> String {
-        try VisionTextRecognizer.text(width: 2000, height: 900) { tile, width, _ in
-            guard width == 2000 else { return try reduced() }
-            if failing.contains(tile.minX) { throw TileFailed() }
-            return lines[tile.minX].map {
-                [ImageTextFragment(text: $0, box: CGRect(x: tile.minX + 250, y: 100, width: 200, height: height), tile: tile)]
-            } ?? []
+        /// A white 480 x 320 PNG with `text` in 24 pt black.
+        private func png(_ text: String) throws -> Data {
+            try png(width: 480, height: 320, background: .white, color: .black, lines: [(text, NSPoint(x: 40, y: 150))])
         }
-    }
 
-    @Test func aTileThatFailsLosesOnlyItsOwnText() throws {
-        let lines: [CGFloat: String] = [0: "left", 603: "middle", 1205: "right"]
-        #expect(try text(lines) == "left\nmiddle\nright")
-        #expect(try text(lines, failing: [603]) == "left\nright")
-        #expect(try text(lines, failing: [0, 603]) == "right")
-    }
-
-    @Test func noTextMeansThatEveryTileWasRead() throws {
-        #expect(try text([:]) == "")
-        #expect(throws: TileFailed.self) { try text([:], failing: [1205]) }
-        #expect(throws: TileFailed.self) { try text([0: "left"], failing: [0, 603, 1205]) }
-    }
-
-    @Test func aFailedReducedReadLosesOnlyTheLargeText() throws {
-        let tall = ImageTextFragment(
-            text: "Harbour", box: CGRect(x: 31, y: 12, width: 26, height: 20), tile: CGRect(x: 0, y: 0, width: 250, height: 112)
-        )
-        #expect(try text([0: "Harbo"], height: 160, reduced: { [tall] }) == "Harbour")
-        #expect(try text([0: "Harbo"], height: 160, reduced: { throw TileFailed() }) == "Harbo")
-    }
-
-    /// Vision finds nothing in this image when it gets it whole. Every line crosses a tile edge.
-    @Test func readsAnOrdinaryRetinaScreenshot() async throws {
-        let numbers = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
-        let lines = numbers.map {
-            "Harbour report \($0) mentions lighthouse paint and silver anchors near the village station on market day"
-        }
-        let lineHeight = ("H" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 24)]).height
-        let image = try file(try png(
-            width: 3456, height: 2234, background: NSColor(white: 0.1, alpha: 1), color: .white,
-            lines: lines.enumerated().map { index, line in
-                (line, NSPoint(x: 30, y: 2234 - 60 - 36 * CGFloat(index) - lineHeight))
+        /// A PNG with each line in the 24 pt system font, its lower left corner at the point (origin at the bottom
+        /// left).
+        private func png(
+            width: Int, height: Int, background: NSColor, color: NSColor, lines: [(text: String, at: NSPoint)]
+        ) throws -> Data {
+            let rep = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = context
+            background.setFill()
+            NSRect(x: 0, y: 0, width: width, height: height).fill()
+            for line in lines {
+                (line.text as NSString).draw(
+                    at: line.at, withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: color]
+                )
             }
-        ))
-        defer { try? FileManager.default.removeItem(at: image) }
-        let text = try await VisionTextRecognizer().text(inImageAt: image)
-        #expect(text.split(separator: "\n").map(String.init) == lines)
+            context.flushGraphics()
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
+        @Test func readsTextInAnImage() async throws {
+            let recognizer = VisionTextRecognizer()
+            let words = try file(try png("zanzibar harbour meeting"))
+            let blank = try file(try png(""))
+            let garbage = try file(Data((0..<4_096).map { _ in UInt8.random(in: 0...255) }))
+            defer { [words, blank, garbage].forEach { try? FileManager.default.removeItem(at: $0) } }
+            #expect(try await recognizer.text(inImageAt: words).contains("zanzibar harbour meeting"))
+            #expect(try await recognizer.text(inImageAt: blank) == "")
+            await #expect(throws: (any Error).self) { try await recognizer.text(inImageAt: garbage) }
+        }
+
+        private struct TileFailed: Error {}
+
+        /// The text of a 2000 x 900 image, tiles at x 0, 603 and 1205, whose tiles show one line each.
+        /// `lines` and `failing` are by the tile's x; the read at 1/8 size gives `reduced`.
+        private func text(
+            _ lines: [CGFloat: String], height: CGFloat = 20, failing: Set<CGFloat> = [],
+            reduced: () throws -> [ImageTextFragment] = { [] }
+        ) throws -> String {
+            try VisionTextRecognizer.text(width: 2000, height: 900) { tile, width, _ in
+                guard width == 2000 else { return try reduced() }
+                if failing.contains(tile.minX) { throw TileFailed() }
+                return lines[tile.minX].map {
+                    [ImageTextFragment(text: $0, box: CGRect(x: tile.minX + 250, y: 100, width: 200, height: height), tile: tile)]
+                } ?? []
+            }
+        }
+
+        @Test func aTileThatFailsLosesOnlyItsOwnText() throws {
+            let lines: [CGFloat: String] = [0: "left", 603: "middle", 1205: "right"]
+            #expect(try text(lines) == "left\nmiddle\nright")
+            #expect(try text(lines, failing: [603]) == "left\nright")
+            #expect(try text(lines, failing: [0, 603]) == "right")
+        }
+
+        @Test func noTextMeansThatEveryTileWasRead() throws {
+            #expect(try text([:]) == "")
+            #expect(throws: TileFailed.self) { try text([:], failing: [1205]) }
+            #expect(throws: TileFailed.self) { try text([0: "left"], failing: [0, 603, 1205]) }
+        }
+
+        @Test func aFailedReducedReadLosesOnlyTheLargeText() throws {
+            let tall = ImageTextFragment(
+                text: "Harbour", box: CGRect(x: 31, y: 12, width: 26, height: 20), tile: CGRect(x: 0, y: 0, width: 250, height: 112)
+            )
+            #expect(try text([0: "Harbo"], height: 160, reduced: { [tall] }) == "Harbour")
+            #expect(try text([0: "Harbo"], height: 160, reduced: { throw TileFailed() }) == "Harbo")
+        }
+
+        /// Vision finds nothing in this image when it gets it whole. Every line crosses a tile edge.
+        @Test func readsAnOrdinaryRetinaScreenshot() async throws {
+            let numbers = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+            let lines = numbers.map {
+                "Harbour report \($0) mentions lighthouse paint and silver anchors near the village station on market day"
+            }
+            let lineHeight = ("H" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 24)]).height
+            let image = try file(try png(
+                width: 3456, height: 2234, background: NSColor(white: 0.1, alpha: 1), color: .white,
+                lines: lines.enumerated().map { index, line in
+                    (line, NSPoint(x: 30, y: 2234 - 60 - 36 * CGFloat(index) - lineHeight))
+                }
+            ))
+            defer { try? FileManager.default.removeItem(at: image) }
+            let text = try await VisionTextRecognizer().text(inImageAt: image)
+            #expect(text.split(separator: "\n").map(String.init) == lines)
+        }
     }
 }

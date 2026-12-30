@@ -166,3 +166,5 @@ JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard 
 ## Tests
 
 System access sits behind protocols or injected closures (`FileSearching`, `ClipboardAccess`, `WindowAccessing`, `KeystrokeMonitoring`, the hotkey `register` closure, ...) with stubs in `Tests/MaceyKitTests`. Stores and models default to the real Application Support paths and `UserDefaults.standard`, so tests must pass a temp URL and a unique `UserDefaults(suiteName:)`.
+
+The release runs all tests on a runner with three cores, where a test can wait seconds for its turn. A test never measures how fast something is: it waits for a condition, with a limit of 30 seconds or so. Suites that run Vision go into `VisionTests`, which runs one test at a time.

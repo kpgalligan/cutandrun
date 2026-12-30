@@ -303,7 +303,7 @@ struct ScriptCommandsTests {
         let screen = try #require(model.top as? ScriptInputScreenModel)
         model.performPrimary()
         let task = try #require(screen.runTask)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(30)
         while await runner.inputs.isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -725,7 +725,7 @@ struct ScriptCommandsTests {
         var screen = try reopen(entry, in: model)
         model.performPrimary()
         let task = try #require(screen.runTask)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(30)
         while await runner.calls.isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -916,18 +916,18 @@ struct ScriptCommandsTests {
     @Test(arguments: [false, true])
     func stopAllEndsTheProcesses(stoppedBefore: Bool) async throws {
         defer { cleanUp() }
-        let runs = ScriptRunCenter(runner: ScriptRunner(timeout: .seconds(10), home: fixture.directory))
+        let runs = ScriptRunCenter(runner: ScriptRunner(timeout: .seconds(60), home: fixture.directory))
         let quick = try fixture.writeMetadata("printf quick", name: "a.sh")
         let stubborn = try fixture.writeMetadata("""
             echo $$ > leader
-            /bin/sh -c 'trap "" TERM; touch ready; sleep 5'
+            /bin/sh -c 'trap "" TERM; touch ready; sleep 60'
             """, name: "b.sh")
         runs.start(quick, in: fixture.directory, arguments: [])
         await runs.task(for: quick.id)?.value
         let record = runs.states
         #expect(record[quick.id]?.summary == "Completed")
         runs.start(stubborn, in: fixture.directory, arguments: [])
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while !fixture.exists("ready"), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -942,7 +942,7 @@ struct ScriptCommandsTests {
         #expect(kill(pid, 0) == -1)
         #expect(errno == ESRCH)
         // The rest of the group has had SIGKILL; allow a moment for the kernel to end it.
-        let killed = ContinuousClock.now + .seconds(1)
+        let killed = ContinuousClock.now + .seconds(10)
         while kill(-pid, 0) == 0, ContinuousClock.now < killed {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1096,7 +1096,7 @@ struct ScriptCommandsTests {
         }
         /// Lets SwiftUI redraw and pending focus requests run until `condition` holds.
         func wait(until condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + .seconds(30)
             while !condition(), ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
                 host.layoutSubtreeIfNeeded()
@@ -1332,7 +1332,7 @@ struct ScriptCommandsTests {
         }
 
         func wait(until condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + .seconds(30)
             while !condition(), ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
                 host.layoutSubtreeIfNeeded()
