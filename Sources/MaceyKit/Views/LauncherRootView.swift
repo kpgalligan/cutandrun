@@ -120,6 +120,8 @@ struct LauncherRootView: View {
             AIPromptRunView(model: model, screen: promptRun)
         } else if let emoji = model.top as? EmojiScreenModel {
             EmojiView(model: model, screen: emoji)
+        } else if let screenshots = model.top as? ScreenshotsScreenModel {
+            ScreenshotsView(model: model, screen: screenshots)
         }
     }
 

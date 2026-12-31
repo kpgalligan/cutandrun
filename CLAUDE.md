@@ -161,6 +161,32 @@ Three screens: `AIPromptsScreenModel` (`macey.ai-prompts`, the list), `AIPromptE
 - The grid scrolls on `scrollRequest`, never on a row id or index: those often stay the same when the selected cell must come back into view.
 - The Unicode licence stays in `App/Acknowledgements.txt`, below Sparkle's.
 
+### Search screenshots
+
+`ScreenshotsScreenModel` (`macey.screenshots`) is the list with its preview, or a card while there is nothing to search. `ScreenshotSettingsModel` is the Screenshots tab of Settings, where the search is turned on and off. `ScreenshotStore` keeps the setting (off by default), the folder the user allowed and the index. `ScreenshotScanner` lists and watches the one folder macOS saves screenshots to, through `ScreenshotFolderAccess`. `ScreenshotReader` reads their text and QR codes. `ScreenshotIndex` (MaceyCore) holds the entries, pairs them with files and searches them.
+
+- While the setting is off nothing is listed, watched or read, and there is no `Screenshots/index.json`: `turnOff`, the end of a write from an earlier turn-on (`epoch`) and `ScreenshotStore.init` while off each remove it.
+- The macOS question comes only from the Settings window: `setEnabled(true)`, `follow`, Look Again there, and `reload()` while the Screenshots tab shows. Every other look (launch, the screen, the watch, a stale file) lists only a folder with `ScreenshotStore.folderWasListed`, or one for which `ScreenshotFolder.needsConsent` is false. Until then the status is `.waitsForSettings`, or stays `.denied` once macOS refused.
+- `folderWasListed` is set by `apply` and cleared with the folder. Only `ScreenshotSettingsModel` calls `turnOn`, `follow` or `lookFromSettings`. The screen never does: a system prompt takes key focus, and `PanelController` hides the panel.
+- A changed folder is followed on its own only when `needsConsent` is false; otherwise the status is `.moved(to:)` and nothing is listed. The look that `turnOn` asks for takes whatever folder it resolves.
+- Ask `store.status` before `store.readWait`, which can be up to a minute old. The words for a status come only from `ScreenshotStatus.words(folder:)`. `placeholders` are "images", never "screenshots".
+- Every action on an entry checks the file first and, when the check fails, says why and does nothing. Such a command is a `.screenCommand` that dismisses the panel itself once it worked, never a `.dismissingCommand`. One runs at a time, and its result is dropped when the user moved on.
+- Paste never becomes a copy. Without Accessibility the image is loaded first and only then `PasteAccessScreenModel` is pushed, so its Use Copy has the image to write.
+- A paste or copy goes through `ClipboardAccess.write`, so it stays out of clipboard history. The screen has no `ClipboardStore`. Open and Reveal get the user's own file, not a copy.
+- Pictures come only from `ScreenshotThumbnails`, never on the main actor, and `teardown()` drops them. Nothing opens a file that `check` does not call `.file`.
+- The default `sleep` of `ScreenshotStore` and `ScreenshotScanner` is the function `ScreenshotStore.wait`, never a closure: with one, debug builds aborted when the wait ended.
+- A refused folder is known only from `EPERM`: there is no API to ask first, and macOS does not ask twice. The setting then stays on.
+- A screenshot is a file with the extended attribute `ScreenshotFolder.markAttribute`; its value is never parsed. PDF screenshots, screen recordings and files that are only in the cloud (`SF_DATALESS`) are left out, and a cloud file is never opened.
+- Nothing writes, renames, moves or deletes a file in the screenshot folder. The index holds no image data. Text, codes and file names are never logged and never enter `history.json`.
+- `merge` pairs files and entries one to one, by inode first and then by name, and a paired entry takes all five fields of its file. Text stays only while size and modification date are unchanged.
+- A read is stored only when `file(at:)` satisfies `isFile` before and after it and no look changed the entry meanwhile. An entry that fails is parked and costs one look (`lookForStale`); it is tried again only after a look with another cause, or when a look finds its file changed.
+- An entry whose read failed, or whose text the budget removed (`overLimit`), counts as read until its file changes. `textState` and `codesState` of an over-limit entry are `.notRead`: ask `overLimit` first.
+- The watch does not report a file whose contents change in place. The next look of any cause and the reader's checks do, so compare `ScreenshotFolderAccess.file(at:)` with `isFile` before acting on an entry. There is no timer.
+- Both image readers take their Vision turns from the one `ImageReadGate` that `AppDelegate` makes: selected images first, then new ones, then older ones. Check again inside the turn that the image is still to be read.
+- Only `ScreenshotReader` sets `ScreenshotStore.readWait`. Take the reason for a wait from there and never work out power or the launch delay elsewhere.
+- Search goes through `ClipNeedle`, by the rule of the clipboard search.
+- `ScreenshotEntry` may only gain optional fields; a change of its shape raises `ScreenshotIndex.currentVersion`. The file is never written while `ScreenshotStore.isReadOnly`. No case of `ScreenshotStatus` or `ScreenshotReadWait.Reason` may be called `none`.
+
 ### Releases and updates
 
 A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests, signs, notarizes and releases a DMG with its Sparkle appcast. `docs/releasing.md` has the steps, the fixed names and the memory measurements.
@@ -175,7 +201,7 @@ A push to the `publish` branch runs `.github/workflows/publish.yml`, which tests
 
 ### Persistence
 
-JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus `Images/` and the copied RTF and HTML in `Formats/`, snippets, AI prompts, saved window layouts, emoji pins, recents and skin tone in `Emoji/emoji.json`); toggles, hotkeys and the chosen model in `UserDefaults`.
+JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus `Images/` and the copied RTF and HTML in `Formats/`, snippets, AI prompts, saved window layouts, emoji pins, recents and skin tone in `Emoji/emoji.json`, and, only while searching screenshots is on, `Screenshots/index.json`); toggles, hotkeys and the chosen model in `UserDefaults`.
 
 ## Tests
 

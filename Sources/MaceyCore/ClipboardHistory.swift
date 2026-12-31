@@ -348,27 +348,34 @@ extension ClipItem {
     /// `rowTitleLimit` characters, starting at a word where it can. Without a match there, the start of the
     /// first QR code that contains `query`. nil when neither does.
     public func imageTextExcerpt(matching query: String) -> String? {
+        Self.imageExcerpt(text: imageTextState, codes: imageCodesState, matching: query)
+    }
+
+    /// `imageTextExcerpt` for an image in these states.
+    static func imageExcerpt(text state: ImageTextState?, codes: ImageCodesState?, matching query: String) -> String? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return nil }
-        guard case .found(let text) = imageTextState,
-              let match = text.range(of: needle, options: .caseInsensitive) else { return codeExcerpt(matching: needle) }
-        var start = text.index(match.lowerBound, offsetBy: -Self.excerptLead, limitedBy: text.startIndex)
+        guard case .found(let text) = state,
+              let match = text.range(of: needle, options: .caseInsensitive) else {
+            return codeExcerpt(codes, matching: needle)
+        }
+        var start = text.index(match.lowerBound, offsetBy: -excerptLead, limitedBy: text.startIndex)
             ?? text.startIndex
-        guard start > text.startIndex else { return Self.collapsedPrefix(text[...], Self.rowTitleLimit) }
+        guard start > text.startIndex else { return collapsedPrefix(text[...], rowTitleLimit) }
         // The lead begins inside a word: begin at the next word instead, when the lead has one.
         if !text[text.index(before: start)].isWhitespace,
            let gap = text[start..<match.lowerBound].firstIndex(where: \.isWhitespace) {
             start = gap
         }
-        return "…" + Self.collapsedPrefix(text[start...], Self.rowTitleLimit - 1)
+        return "…" + collapsedPrefix(text[start...], rowTitleLimit - 1)
     }
 
-    private func codeExcerpt(matching needle: String) -> String? {
-        guard case .found(let codes) = imageCodesState,
+    private static func codeExcerpt(_ state: ImageCodesState?, matching needle: String) -> String? {
+        guard case .found(let codes) = state,
               let code = codes.first(where: { $0.text.range(of: needle, options: .caseInsensitive) != nil })
         else { return nil }
         let prefix = "QR code: "
-        return prefix + Self.collapsedPrefix(code.displayText[...], Self.rowTitleLimit - prefix.count)
+        return prefix + collapsedPrefix(code.displayText[...], rowTitleLimit - prefix.count)
     }
 
     /// UTF-8 bytes of text this clip counts against the text budget.
@@ -402,7 +409,7 @@ extension ClipItem {
         Self.timeLabel(of: copiedAt, calendar: calendar)
     }
 
-    private static func timeLabel(of date: Date, calendar: Calendar) -> String {
+    static func timeLabel(of date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
@@ -436,7 +443,7 @@ extension ClipItem {
         return details
     }
 
-    private static func dateLabel(of date: Date, now: Date, calendar: Calendar) -> String {
+    static func dateLabel(of date: Date, now: Date, calendar: Calendar) -> String {
         let time = timeLabel(of: date, calendar: calendar)
         switch ClipDay(of: date, now: now, calendar: calendar) {
         case .today:
@@ -453,7 +460,7 @@ extension ClipItem {
     }
 }
 
-private enum ClipDay {
+enum ClipDay {
     case today
     case yesterday
     case earlier
@@ -471,7 +478,7 @@ private enum ClipDay {
 }
 
 /// Sorts many dates into days, reading the calendar only once.
-private struct ClipDays {
+struct ClipDays {
     private let now: Date
     private let calendar: Calendar
     private let intervals: (today: DateInterval, yesterday: DateInterval)?
@@ -649,7 +656,7 @@ extension ClipClassifier {
 }
 
 /// A search query, matched as `range(of:options: .caseInsensitive)` matches it but faster on ASCII text.
-private struct ClipNeedle: Sendable {
+struct ClipNeedle: Sendable {
     private let text: String
     /// The query's bytes with A-Z as a-z; nil when every field must go to `range(of:)`.
     private let folded: [UInt8]?
@@ -668,6 +675,23 @@ private struct ClipNeedle: Sendable {
             var hasNonASCII = false
             return Self.asciiMatch(folded, in: bytes, hasNonASCII: &hasNonASCII)
                 || (hasNonASCII && matchesNearNonASCII(bytes, folded: folded))
+        }
+    }
+
+    /// `keep(i)` for every i in 0..<count, decided on several cores, because a query that is not ASCII sends
+    /// every field to `range(of:options:)`, which is slow. Nothing faster finds the same.
+    static func keeps(count: Int, _ keep: @Sendable (Int) -> Bool) -> [Bool] {
+        let chunk = 16
+        return [Bool](unsafeUninitializedCapacity: count) { buffer, initialized in
+            buffer.initialize(repeating: false)
+            // Each iteration writes only its own elements.
+            nonisolated(unsafe) let results = buffer
+            DispatchQueue.concurrentPerform(iterations: (count + chunk - 1) / chunk) { index in
+                for index in index * chunk..<min(count, (index + 1) * chunk) {
+                    results[index] = keep(index)
+                }
+            }
+            initialized = count
         }
     }
 
@@ -1145,31 +1169,21 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         ].filter { !$0.items.isEmpty }
     }
 
-    /// The items `filter` and `needle` keep, in their order. Decided on several cores, because a query that is
-    /// not ASCII sends every field to `range(of:options:)`, which is slow. Nothing faster finds the same.
+    /// The items `filter` and `needle` keep, in their order.
     private func matching(_ needle: ClipNeedle, filter: ClipFilter) -> [ClipItem] {
         let items = items
         let emailLabelMatches = needle.matches(ClipClassifier.emailLabel)
-        let chunk = 16
-        let keeps = [Bool](unsafeUninitializedCapacity: items.count) { buffer, count in
-            buffer.initialize(repeating: false)
-            // Each iteration writes only its own elements.
-            nonisolated(unsafe) let results = buffer
-            DispatchQueue.concurrentPerform(iterations: (items.count + chunk - 1) / chunk) { index in
-                for index in index * chunk..<min(items.count, (index + 1) * chunk) {
-                    let item = items[index]
-                    results[index] = filter.matches(item) && (
-                        needle.matches(item.text)
-                            || item.name.map(needle.matches) == true
-                            || item.imageText.map(needle.matches) == true
-                            || item.imageCodes?.contains { needle.matches($0.text) } == true
-                            || item.sourceApp.map(needle.matches) == true
-                            || needle.matches(item.kind.label)
-                            || (emailLabelMatches && item.isEmailAddress)
-                    )
-                }
-            }
-            count = items.count
+        let keeps = ClipNeedle.keeps(count: items.count) { index in
+            let item = items[index]
+            return filter.matches(item) && (
+                needle.matches(item.text)
+                    || item.name.map(needle.matches) == true
+                    || item.imageText.map(needle.matches) == true
+                    || item.imageCodes?.contains { needle.matches($0.text) } == true
+                    || item.sourceApp.map(needle.matches) == true
+                    || needle.matches(item.kind.label)
+                    || (emailLabelMatches && item.isEmailAddress)
+            )
         }
         return zip(items, keeps).compactMap { $1 ? $0 : nil }
     }

@@ -19,6 +19,7 @@ Clipboard history has been the focus so far.
 
 - **Launcher:** find apps, files, commands and System Settings panes. Set aliases, favorites, Quicklinks and global hotkeys. Press Cmd K on a running app to hide, quit, restart or force quit it.
 - **Clipboard history:** search, preview, pin and paste past copies, with their formatting or as plain text. Filter by type, including email addresses. Find the text and QR codes in copied images. Keep copies for a day, up to a year or with no age limit. Edit a text clip in place, or name any clip so search finds it. Paste several in a row with one hotkey, newest first. Or select clips with Cmd S or a Cmd-click and paste them together, one per line or separated by commas. Press Cmd J to paste a clip in upper or lower case, on one line, without extra spaces, as tidied JSON or as a link without its tracking codes. Delete what you copied in the last few minutes, or clear everything, after a confirmation.
+- **Screenshots:** find a screenshot by a word or QR code in it, or by its name, then paste, copy, open or show it in Finder. Cut and Run reads the folder where macOS saves screenshots, on this Mac only. PDF screenshots and screen recordings are left out.
 - **Snippets:** save text you reuse and insert it from the launcher or by typing a keyword.
 - **Emoji and symbols:** find an emoji or a text symbol such as ⌘ or → by name and paste it. Pin the ones you use most and pick a skin tone.
 - **Window management:** tile windows, switch between them by title, and save and restore layouts.
@@ -28,7 +29,7 @@ Clipboard history has been the focus so far.
 - **Ask AI:** ask Claude a question and follow up in the same panel, using your own Anthropic API key.
 - **AI prompts:** select text in another app and run a saved prompt on it, such as Fix Spelling and Grammar. The first run shows the whole request and asks whether to trust the prompt: a trusted prompt sends the selected text at once, any other shows the request every time. You always see the answer before it replaces the selection or is copied. You can also right-click selected text in another app and choose AI Prompts in Cut and Run…, which may be under Services. If it is missing, turn it on in System Settings > Keyboard > Keyboard Shortcuts > Services, under Text. Some apps do not show it. Give a prompt its own hotkey, edit the built-in prompts or add your own.
 
-Clipboard history, snippet keyword expansion and the default window hotkeys are off until you turn them on in Settings.
+Clipboard history, searching screenshots, snippet keyword expansion and the default window hotkeys are off until you turn them on in Settings.
 
 ## Install
 
@@ -45,6 +46,10 @@ To check yourself, choose **Check for Updates…** in the menu bar menu. To stop
 ### Accessibility permission
 
 Pasting into other apps, reading selected text, expanding snippets and controlling windows need Accessibility access, under System Settings > Privacy & Security.
+
+### Access to your screenshots
+
+When you turn on searching in Settings > Screenshots, macOS may ask whether Cut and Run may access the folder, which is usually the Desktop. It asks only once. If you refused, open System Settings > Privacy & Security > Files & Folders, turn on the folder under Cut and Run, and go back to Settings > Screenshots.
 
 ## Build and run
 

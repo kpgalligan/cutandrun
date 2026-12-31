@@ -12,6 +12,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
     private var imageTextReader: ImageTextReader?
+    private var screenshotScanner: ScreenshotScanner?
+    private var screenshotReader: ScreenshotReader?
     private var pasteSequencer: PasteSequencer?
     private var snippetExpander: SnippetExpander?
     private var scriptRuns: ScriptRunCenter?
@@ -96,10 +98,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         clipboardStore.onCapturePolicyChange = { [weak watcher] in
             watcher?.discardPendingChange()
         }
-        let reader = ImageTextReader(store: clipboardStore, recognizer: VisionTextRecognizer())
+        let recognizer = VisionTextRecognizer()
+        let readGate = ImageReadGate()
+        let reader = ImageTextReader(store: clipboardStore, recognizer: recognizer, gate: readGate)
         clipboardStore.onUnreadImages = { [weak reader] in reader?.read(newCopy: $0) }
         reader.start()
         imageTextReader = reader
+        let screenshotStore = ScreenshotStore()
+        let scanner = ScreenshotScanner(store: screenshotStore)
+        let screenshots = ScreenshotReader(store: screenshotStore, recognizer: recognizer, gate: readGate)
+        scanner.onLook = { [weak screenshots] in screenshots?.looked($0) }
+        screenshots.onStale = { [weak scanner] in scanner?.lookForStale() }
+        screenshots.start()
+        scanner.start()
+        screenshotScanner = scanner
+        screenshotReader = screenshots
         watcher.start()
         pasteboardWatcher = watcher
         let sequencer = PasteSequencer(
@@ -148,6 +161,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             usage: usage,
             windowSettings: windowSettings,
             pasteSettings: pasteSettings,
+            screenshots: ScreenshotSettingsModel(scanner: scanner, openFilesAndFolders: {
+                NSWorkspace.shared.open(ScreenshotSettingsModel.filesAndFoldersURL)
+            }),
             updater: updater,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
@@ -187,7 +203,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             performer: performer,
             usage: usage,
             appControls: { appController.controls(for: $0) }
-        ) { screen, query in
+        ) { [weak self] screen, query in
             switch screen {
             case .scriptCommands:
                 return ScriptListScreenModel(store: scripts, runs: scriptRuns)
@@ -315,6 +331,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     permission: permission,
                     paster: paster,
                     pasteSettings: pasteSettings
+                )
+            case .screenshots:
+                return ScreenshotsScreenModel(
+                    query: query,
+                    store: screenshotStore,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster,
+                    pasteSettings: pasteSettings,
+                    open: { performer.perform(.open($0)) },
+                    reveal: { performer.perform(.revealInFinder($0)) },
+                    look: { [weak scanner] in scanner?.look() },
+                    readSelected: { [weak screenshots] in screenshots?.read(selected: $0) },
+                    openSettings: { self?.settingsWindow?.show(tab: .screenshots) },
+                    dismiss: { weakModel?.onDismiss?() },
+                    askForAccess: { weakModel?.push(.pasteAccess, query: "") }
                 )
             case .aiPromptRun:
                 return AIPromptRunModel.make(

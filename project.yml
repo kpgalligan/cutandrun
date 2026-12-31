@@ -48,7 +48,7 @@ targets:
         OTHER_LDFLAGS: [-Xlinker, -dead_strip_dylibs]
         INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_NSAppleEventsUsageDescription: "A script command you ran from Cut and Run wants to control another app."
-        INFOPLIST_KEY_NSDesktopFolderUsageDescription: "Cut and Run lists this folder when you browse it."
+        INFOPLIST_KEY_NSDesktopFolderUsageDescription: "Cut and Run lists this folder when you browse it, and searches the screenshots in it if you turn that on."
         INFOPLIST_KEY_NSDocumentsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         INFOPLIST_KEY_NSDownloadsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         ENABLE_APP_SANDBOX: NO

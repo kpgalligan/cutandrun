@@ -9,6 +9,43 @@ public enum ImageReadingPower: Sendable {
     case lowPowerMode
 }
 
+/// Which image is read first when several wait for the same `ImageReadGate`.
+public enum ImageReadPriority: Int, Comparable, Sendable {
+    case older
+    case new
+    case selected
+
+    public static func < (first: Self, second: Self) -> Bool { first.rawValue < second.rawValue }
+}
+
+/// Lets one image read run at a time, whoever asks. A waiting read of higher priority goes first, and first come
+/// first served within a priority.
+@MainActor
+public final class ImageReadGate {
+    private var isBusy = false
+    /// In the order they came.
+    private var waiting: [(priority: ImageReadPriority, turn: CheckedContinuation<Void, Never>)] = []
+
+    public init() {}
+
+    public func run<T: Sendable>(_ priority: ImageReadPriority, _ read: @MainActor () async -> T) async -> T {
+        if isBusy {
+            // The read that ends hands its turn over, so `isBusy` stays true.
+            await withCheckedContinuation { waiting.append((priority, $0)) }
+        } else {
+            isBusy = true
+        }
+        let result = await read()
+        if let highest = waiting.map(\.priority).max(),
+           let next = waiting.firstIndex(where: { $0.priority == highest }) {
+            waiting.remove(at: next).turn.resume()
+        } else {
+            isBusy = false
+        }
+        return result
+    }
+}
+
 /// Reads the QR codes and the text in the clipboard history's images, one image at a time. New copies and the
 /// selected image are read whatever the power; older images only on power, from a minute after launch.
 @MainActor
@@ -22,6 +59,7 @@ public final class ImageTextReader {
 
     private let store: ClipboardStore
     private let recognizer: any TextRecognizing
+    private let gate: ImageReadGate
     private let onPower: @MainActor () -> Bool
     private let sleep: @Sendable (Duration) async -> Void
 
@@ -40,11 +78,13 @@ public final class ImageTextReader {
     public init(
         store: ClipboardStore,
         recognizer: any TextRecognizing,
+        gate: ImageReadGate = ImageReadGate(),
         onPower: @escaping @MainActor () -> Bool = { ImageTextReader.systemOnPower() },
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         self.store = store
         self.recognizer = recognizer
+        self.gate = gate
         self.onPower = onPower
         self.sleep = sleep
     }
@@ -97,12 +137,12 @@ public final class ImageTextReader {
     private func work() async {
         var pauseDue = false
         while true {
-            if let file = nextRequested() {
-                await read(file)
+            if let (file, priority) = nextRequested() {
+                await read(file, priority)
             } else if pauseDue {
                 pauseDue = await !pausePassed()
             } else if let file = nextOlder() {
-                await read(file)
+                await read(file, .older)
                 pauseDue = true
             } else {
                 break
@@ -113,7 +153,7 @@ public final class ImageTextReader {
     }
 
     /// Reads what the image `file` lacks: its codes, then its text.
-    private func read(_ file: String) async {
+    private func read(_ file: String, _ priority: ImageReadPriority) async {
         let item = image(file)
         guard item?.imageCodesState == .notRead || item?.imageTextState == .notRead else {
             // Only another clip with this file lacks something, which no build saves. Do not come back to it.
@@ -121,13 +161,13 @@ public final class ImageTextReader {
             return
         }
         if item?.imageCodesState == .notRead {
-            store.setImageCodes(await codes(in: file), forImageFile: file)
+            store.setImageCodes(await codes(in: file, priority), forImageFile: file)
             // Still unread after its codes were given to the store: the history could not be saved.
             if isWaiting(file), image(file)?.imageCodesState == .notRead { unsaved.insert(file) }
         }
         // Reading can have been turned off, or the clip deleted, while the codes were read.
         if isWaiting(file), image(file)?.imageTextState == .notRead {
-            store.setImageText(await text(in: file), forImageFile: file)
+            store.setImageText(await text(in: file, priority), forImageFile: file)
             if isWaiting(file), image(file)?.imageTextState == .notRead { unsaved.insert(file) }
         }
     }
@@ -158,14 +198,14 @@ public final class ImageTextReader {
     }
 
     /// The selected image, or else the newest copy waiting.
-    private func nextRequested() -> String? {
+    private func nextRequested() -> (file: String, priority: ImageReadPriority)? {
         let unread = readableFiles
         if let file = selected {
             selected = nil
-            if unread.contains(file) { return file }
+            if unread.contains(file) { return (file, .selected) }
         }
         while let file = newCopies.popLast() {
-            if unread.contains(file) { return file }
+            if unread.contains(file) { return (file, .new) }
         }
         return nil
     }
@@ -180,15 +220,25 @@ public final class ImageTextReader {
     }
 
     /// nil when the image cannot be read. The error is not logged: it can name the file.
-    private func text(in file: String) async -> String? {
-        guard let url = image(file).flatMap(store.imageURL) else { return nil }
-        return try? await recognizer.text(inImageAt: url)
+    private func text(in file: String, _ priority: ImageReadPriority) async -> String? {
+        await gate.run(priority) {
+            guard let url = waitingURL(file) else { return nil }
+            return try? await recognizer.text(inImageAt: url)
+        }
     }
 
     /// nil when the image cannot be checked. Neither the codes nor the error are logged.
-    private func codes(in file: String) async -> [String]? {
-        guard let url = image(file).flatMap(store.imageURL) else { return nil }
-        return try? await recognizer.codes(inImageAt: url)
+    private func codes(in file: String, _ priority: ImageReadPriority) async -> [String]? {
+        await gate.run(priority) {
+            guard let url = waitingURL(file) else { return nil }
+            return try? await recognizer.codes(inImageAt: url)
+        }
+    }
+
+    /// The image `file` when its turn comes. nil when it is missing, and when reading was turned off or the clip
+    /// deleted during the wait: the store then drops the result.
+    private func waitingURL(_ file: String) -> URL? {
+        isWaiting(file) ? image(file).flatMap(store.imageURL) : nil
     }
 
     private func scheduleRetry() {

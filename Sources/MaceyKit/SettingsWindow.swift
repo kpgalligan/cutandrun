@@ -15,6 +15,8 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Shows the window; with `action`, on that action's row, recording.
     public func show(configuring action: HotKeyAction? = nil) {
+        // Before the reload: on the Screenshots tab a reload may make macOS ask for the folder.
+        if action != nil { model.tab = .shortcuts }
         model.reload()
         let window = self.window ?? makeWindow()
         self.window = window
@@ -23,6 +25,12 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let action {
             model.configure(action)
         }
+    }
+
+    /// Shows the window on `tab`.
+    public func show(tab: SettingsTab) {
+        show()
+        model.tab = tab
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {

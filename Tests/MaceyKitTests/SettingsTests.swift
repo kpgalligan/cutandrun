@@ -465,6 +465,9 @@ struct SettingsModelTests {
     let keyboardSettingsOpens = LauncherModelTests.Counter()
     let hotKeys: HotKeySettings
     let prompts: AIPromptStore
+    let shots = ScreenshotFixture()
+    let shotFolder = StubScreenshotFolder()
+    let scanner: ScreenshotScanner
     let model: SettingsModel
 
     init() {
@@ -498,6 +501,10 @@ struct SettingsModelTests {
             directory: clips.directory, defaults: clips.defaults, imageBytes: { $0.rawValue * unit }
         )
         prompts = AIPromptStore(fileURL: directory.appendingPathComponent("Prompts/prompts.json"))
+        scanner = ScreenshotScanner(
+            store: ScreenshotStore(fileURL: shots.fileURL, defaults: shots.defaults), access: shotFolder,
+            home: URL(fileURLWithPath: "/Users/someone", isDirectory: true)
+        )
         model = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: clipboardStore,
@@ -512,6 +519,7 @@ struct SettingsModelTests {
             loginItem: login,
             usage: UsageStore(fileURL: directory.appendingPathComponent("usage.json")),
             pasteSettings: PasteSettings(defaults: defaults),
+            screenshots: ScreenshotSettingsModel(scanner: scanner),
             updater: updater,
             appVersion: "0.1.7 (7)",
             openKeyboardSettings: { keyboardSettingsOpens.count += 1 }
@@ -547,6 +555,32 @@ struct SettingsModelTests {
         #expect(model.selectedModelID == "claude-haiku-5-5")
         #expect(systemShortcuts.reads == 1)
         #expect(permission.requests == 0)
+    }
+
+    @Test func onlyTheScreenshotsTabLooksInTheFolder() async {
+        shotFolder.setListing(.missing)
+        model.screenshots?.setEnabled(true)
+        await scanner.settled()
+        #expect(shotFolder.listed.count == 1)
+
+        model.reload()
+        for tab in [SettingsTab.launcher, .quicklinks, .snippets, .shortcuts, .general] {
+            model.tab = tab
+            model.reload()
+        }
+        await scanner.settled()
+        #expect(shotFolder.listed.count == 1)
+
+        model.tab = .screenshots
+        await scanner.settled()
+        #expect(shotFolder.listed.count == 2)
+        model.reload()
+        await scanner.settled()
+        #expect(shotFolder.listed.count == 3)
+        model.tab = .general
+        model.reload()
+        await scanner.settled()
+        #expect(shotFolder.listed.count == 3)
     }
 
     // MARK: Updates

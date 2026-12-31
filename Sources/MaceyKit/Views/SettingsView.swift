@@ -32,6 +32,12 @@ struct SettingsView: View {
                 .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                 .tabItem { Text("Snippets") }
                 .tag(SettingsTab.snippets)
+            if let screenshots = model.screenshots {
+                ScreenshotSettingsView(model: screenshots)
+                    .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                    .tabItem { Text("Screenshots") }
+                    .tag(SettingsTab.screenshots)
+            }
             shortcuts
                 .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                 .tabItem { Text("Shortcuts") }

@@ -8,6 +8,7 @@ public enum SettingsTab: Hashable, Sendable {
     case launcher
     case quicklinks
     case snippets
+    case screenshots
 }
 
 /// Who has Cmd Space.
@@ -49,6 +50,7 @@ public final class SettingsModel {
     private let prompts: AIPromptStore?
     let windowSettings: WindowSettings?
     let pasteSettings: PasteSettings?
+    public let screenshots: ScreenshotSettingsModel?
     @ObservationIgnored private let updater: (any AppUpdating)?
     /// "0.1.7 (7)", or "Local build".
     public let appVersion: String
@@ -66,6 +68,7 @@ public final class SettingsModel {
     public var tab: SettingsTab = .general {
         didSet {
             if tab != .shortcuts { cancelRecording() }
+            if tab == .screenshots { screenshots?.reload() }
         }
     }
     /// The action whose recorder is capturing; every hotkey is suspended meanwhile.
@@ -95,6 +98,7 @@ public final class SettingsModel {
         usage: UsageStore? = nil,
         windowSettings: WindowSettings? = nil,
         pasteSettings: PasteSettings? = nil,
+        screenshots: ScreenshotSettingsModel? = nil,
         updater: (any AppUpdating)? = nil,
         appVersion: String = AppVersion.display(info: Bundle.main.infoDictionary ?? [:]),
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
@@ -103,6 +107,7 @@ public final class SettingsModel {
         self.usage = usage
         self.windowSettings = windowSettings
         self.pasteSettings = pasteSettings
+        self.screenshots = screenshots
         self.updater = updater
         self.appVersion = appVersion
         self.preferences = preferences
@@ -580,6 +585,8 @@ public final class SettingsModel {
         storedModelID = Self.modelID(in: defaults)
         automaticUpdateChecks = updater?.automaticallyChecksForUpdates ?? false
         keyNotice = nil
+        // This can list the screenshot folder, and macOS can ask about it: only where its words are on screen.
+        if tab == .screenshots { screenshots?.reload() }
     }
 
     // MARK: - Private

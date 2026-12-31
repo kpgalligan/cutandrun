@@ -266,20 +266,24 @@ public final class ClipboardScreenModel: ScreenModel {
     /// What the preview shows under an image: each QR code under a line that says what it is, then the text
     /// read in the image. nil when there is neither.
     public func imagePreviewText(for item: ClipItem) -> String? {
+        Self.imagePreviewText(text: item.imageTextState, codes: item.imageCodesState)
+    }
+
+    static func imagePreviewText(text: ImageTextState?, codes codesState: ImageCodesState?) -> String? {
         var blocks: [String] = []
-        if case .found(let codes) = item.imageCodesState {
+        if case .found(let codes) = codesState {
             var lines: [String] = []
             for (index, code) in codes.enumerated() {
                 // Several codes start on lines of their own that count them, so that the first shows there are more.
                 let isOnly = codes.count == 1
                 let name = isOnly ? "QR code" : "QR code \(index + 1) of \(codes.count)"
-                lines.append(name + Self.codeKind(code) + (isOnly ? ":\n" : ": ") + code.displayText)
+                lines.append(name + codeKind(code) + (isOnly ? ":\n" : ": ") + code.displayText)
             }
             blocks.append(lines.joined(separator: "\n"))
         }
-        if case .found(let text) = item.imageTextState {
+        if case .found(let text) = text {
             blocks.append(blocks.isEmpty ? text : "Text in the image:\n" + text)
-            if item.imageCodesState == .unreadable { blocks.append(Self.codesUncheckedNote) }
+            if codesState == .unreadable { blocks.append(codesUncheckedNote) }
         }
         return blocks.isEmpty ? nil : blocks.joined(separator: "\n\n")
     }
@@ -293,13 +297,17 @@ public final class ClipboardScreenModel: ScreenModel {
     /// What the preview says about an image that has no text and no QR code to show.
     public func imageTextNote(for item: ClipItem) -> String? {
         guard store.readsImageText, let text = item.imageTextState, let codes = item.imageCodesState else { return nil }
+        return Self.imageNote(text: text, codes: codes)
+    }
+
+    static func imageNote(text: ImageTextState, codes: ImageCodesState) -> String? {
         switch (text, codes) {
         case (.notRead, .notRead): return "Reading text and QR codes…"
         case (.notRead, _): return "Reading text…"
         case (_, .notRead): return "Reading QR codes…"
         case (.found, _), (_, .found): return nil
         case (.unreadable, _): return "Cut and Run could not read this image"
-        case (.noText, .unreadable): return "No text found. " + Self.codesUncheckedNote
+        case (.noText, .unreadable): return "No text found. " + codesUncheckedNote
         case (.noText, .noCodes): return "No text or QR code found in this image"
         }
     }
