@@ -60,7 +60,7 @@ struct ClipEditorTests {
                 return ClipboardScreenModel(
                     query: query, store: store, clipboard: clipboard, frontApps: frontApps, permission: permission,
                     paster: paster, pasteSettings: pasteSettings, open: { _ in },
-                    dismiss: { launcher?.onDismiss?() }, readImageText: { _ in },
+                    dismiss: { launcher?.onDismiss?() }, askForAccess: {}, readImageText: { _ in },
                     calendar: ClipboardScreenModelTests.calendar, now: { now }
                 )
             default:

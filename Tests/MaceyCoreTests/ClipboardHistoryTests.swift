@@ -75,6 +75,34 @@ struct ClipboardHistoryTests {
         #expect(sections[0].items[0].pinned)
     }
 
+    @Test func severalClipsMoveToTheTopInTheGivenOrder() {
+        let pinnedB = text("pinned b", at: now - day * 3, pinned: true)
+        let pinnedA = text("pinned a", at: now - day * 2, pinned: true)
+        let c = text("c", at: now - day)
+        let b = text("b", at: now - 120)
+        let a = text("a", at: now - 60)
+        var history = history([a, b, pinnedA, c, pinnedB])
+        let before = history
+
+        for ids in [[], [UUID()]] {
+            let moved = history.moveToTop(ids: ids, at: now)
+            #expect(!moved && history == before)
+        }
+
+        // A repeated id counts once, at its first place; a missing one is skipped.
+        let moved = history.moveToTop(ids: [c.id, UUID(), pinnedB.id, b.id, c.id], at: now)
+        #expect(moved)
+        let sections = history.sections(query: "", filter: .all, now: now, calendar: calendar)
+        #expect(sections.map(\.title) == ["Pinned", "Today"])
+        #expect(sections.map { $0.items.map(\.text) } == [["pinned b", "pinned a"], ["c", "b", "a"]])
+        #expect(history.items.count == 5 && Set(history.items.map(\.id)) == Set(before.items.map(\.id)))
+        #expect(history.items.filter { $0.copiedAt == now }.map(\.text) == ["c", "pinned b", "b"])
+
+        // Clips already on top are dated too.
+        let again = history.moveToTop(ids: [c.id], at: now + 1)
+        #expect(again && history.items.first?.copiedAt == now + 1)
+    }
+
     // MARK: Classifier
 
     @Test func classifierCases() {

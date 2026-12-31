@@ -56,6 +56,7 @@ private final class DeletionRig {
                     pasteSettings: settings,
                     open: { _ in },
                     dismiss: {},
+                    askForAccess: {},
                     readImageText: { _ in },
                     now: { clock.time }
                 )

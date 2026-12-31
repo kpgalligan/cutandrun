@@ -1044,6 +1044,23 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return true
     }
 
+    /// Moves the clips `ids` to the top of their lists, pinned or unpinned, in the order of `ids`, dated
+    /// `date`. An id counts once, and one that is missing is skipped. Returns false when none exists.
+    public mutating func moveToTop(ids: [UUID], at date: Date) -> Bool {
+        let wanted = Set(ids)
+        var found: [UUID: ClipItem] = [:]
+        for item in items where wanted.contains(item.id) { found[item.id] = item }
+        guard !found.isEmpty else { return false }
+        items.removeAll { wanted.contains($0.id) }
+        let moved = ids.compactMap { id -> ClipItem? in
+            var item = found.removeValue(forKey: id)
+            item?.copiedAt = date
+            return item
+        }
+        items.insert(contentsOf: moved, at: 0)
+        return true
+    }
+
     public mutating func setPinned(_ pinned: Bool, id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].pinned = pinned

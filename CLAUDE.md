@@ -104,6 +104,12 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - `PasteAsScreenModel.init` calls `PasteTransforms.isShort` before any other work on the text. Only a short text is worked out on the main actor. `isShort` never takes the length of the whole text.
 - A clip of kind `code` gets no Remove Extra Spaces, which would remove its indentation. A link gets no change of case. `cleanLink` works on the raw bytes, never on a rebuilt `URLComponents` string, and keeps a name when in doubt.
 - `PasteTransforms.tidyJSON` is a strict scanner of its own, because `JSONSerialization` loses key order, repeated keys, digits and escapes. It reads UTF-8 bytes or Unicode scalars, never Characters: a quote followed by a combining mark is still a quote.
+- In code the clips chosen with Cmd S to be pasted together are the `picks`; `selectedItem` and `select(id:)` are the highlighted row. In text a person reads, "select", "deselect" and "selected" mean the picks only and come with "clip", a count or a number, and the highlighted row is "this clip".
+- The picks live only in `ClipboardScreenModel` and go with `teardown()`, when the panel hides. The joined text is never recorded, logged or saved: it is written only through `ClipboardAccess.write`, whose marker keeps it out of the history.
+- `ClipJoin.text(of:)` (MaceyCore) is the one definition of the text a clip adds. `PasteAsScreenModel.offers` uses it too.
+- Paste and copy of the picks are `.screenCommand`s that call `dismiss` themselves, never `.dismissingCommand` or `.pushScreen(.pasteAccess…)`: the prompt opens through `askForAccess`, so that its Use Copy joins the clips as the refused paste would have.
+- While clips are picked no command acts on the highlighted row alone, and Delete is not reachable. A new key of the clipboard screen must say what it does then.
+- A paste of the picks moves them with one `moveToTop(ids:at:)`, because every commit writes the whole history. It does not start the `PasteSequencer` walk again.
 - macOS can add the modifiers held on the keyboard to posted key events, whatever `event.flags` says. Before pasting a clip, wait for `HeldModifiers`. `SystemPaster.insert` does not wait: a typed keyword must be replaced before the user types on.
 - `SystemPaster` sends Cmd V, so it must not be a registered hotkey. `PasteSequencer` checks this and reports it.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.

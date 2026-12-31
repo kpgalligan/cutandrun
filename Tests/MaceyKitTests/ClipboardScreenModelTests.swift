@@ -106,6 +106,7 @@ struct ClipboardScreenModelTests {
                 pasteSettings: pasteSettings,
                 open: { opener.batches.append($0) },
                 dismiss: { launcher?.onDismiss?() },
+                askForAccess: {},
                 readImageText: { textRequests.files.append($0) },
                 imagePower: { power.read() },
                 calendar: Self.calendar,
@@ -195,7 +196,8 @@ struct ClipboardScreenModelTests {
         let result = try #require(screen.selectedResult)
         #expect(result.actions.first?.title == "Paste to Safari")
         #expect(result.actions.map(\.id) == [
-            "paste", "copy", "paste-as", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
+            "paste", "copy", "paste-as", "select", "pin", "edit", "rename", "create-snippet", "delete", "clear",
+            "turn-off",
         ])
 
         model.performPrimary()
@@ -402,7 +404,7 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         #expect(screen.target == nil)
         #expect(actionIDs(screen) == [
-            "copy", "paste-as", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
+            "copy", "paste-as", "select", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
         ])
 
         model.performPrimary()
@@ -483,7 +485,9 @@ struct ClipboardScreenModelTests {
 
     private let html = Data("<b>hello</b>".utf8)
     private var formatted: ClipPayload { .formattedText("hello", rtf: nil, html: html) }
-    private let tail = ["paste-as", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off"]
+    private let tail = [
+        "paste-as", "select", "pin", "edit", "rename", "create-snippet", "delete", "clear", "turn-off",
+    ]
 
     private func recordFormatted() {
         store.isEnabled = true
@@ -874,7 +878,8 @@ struct ClipboardScreenModelTests {
         let labels = actions.map { "\($0.id): \(model.keyLabel(for: $0) ?? "-")" }
         #expect(labels == [
             "paste: -", "copy: Cmd Return", "paste-plain: Shift Return", "copy-plain: -",
-            "paste-as: Cmd J", "pin: Cmd P", "edit: Cmd E", "rename: Cmd R", "create-snippet: -", "delete: Cmd D", "clear: -", "turn-off: -",
+            "paste-as: Cmd J", "select: Cmd S", "pin: Cmd P", "edit: Cmd E", "rename: Cmd R", "create-snippet: -",
+            "delete: Cmd D", "clear: -", "turn-off: -",
         ])
         #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: "Cmd P") == "Pin, Cmd P")
         #expect(ActionsOverlay.accessibilityLabel(title: "Pin", key: nil) == "Pin")
@@ -961,8 +966,8 @@ struct ClipboardScreenModelTests {
         let before = store.history
         let screen = try open()
         #expect(actionIDs(screen) == [
-            "paste", "copy", "paste-as", "pin", "open", "edit", "rename", "create-snippet", "delete", "clear",
-            "turn-off",
+            "paste", "copy", "paste-as", "select", "pin", "open", "edit", "rename", "create-snippet", "delete",
+            "clear", "turn-off",
         ])
         #expect(openTitle(screen) == "Open in Browser")
         #expect(model.performShortcut("o"))
@@ -1139,14 +1144,17 @@ struct ClipboardScreenModelTests {
     @Test func imageTextActionsAndKeys() throws {
         _ = try recordImage(text: Self.words)
         let screen = try open()
-        #expect(leadingTitles(screen) == ["Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text", "Paste Text As…"])
+        #expect(leadingTitles(screen) == [
+            "Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text", "Paste Text As…",
+            "Select to Paste Several",
+        ])
         #expect(actionIDs(screen) == [
-            "paste", "copy", "paste-plain", "copy-plain", "paste-as", "pin", "open", "rename", "delete", "clear",
-            "turn-off",
+            "paste", "copy", "paste-plain", "copy-plain", "paste-as", "select", "pin", "open", "rename", "delete",
+            "clear", "turn-off",
         ])
         let copyText = try #require(screen.selectedResult?.actions.first { $0.id == "copy-plain" })
         #expect(model.keyLabel(for: copyText) == "Cmd T")
-        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d", "j"])
+        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d", "j", "s"])
         #expect(model.footerPrimaryTitle == "Paste to Safari")
         #expect(model.footerShortcuts.map(\.title) == ["Copy Text"] && model.footerAlternateTitle == nil)
 
@@ -1156,7 +1164,10 @@ struct ClipboardScreenModelTests {
         #expect(clipboard.writes == [image, image] && paster.pasted.count == 1)
 
         pasteSettings.copyInstead = true
-        #expect(leadingTitles(screen) == ["Copy to Clipboard", "Paste to Safari", "Copy Text", "Paste Text to Safari", "Paste Text As…"])
+        #expect(leadingTitles(screen) == [
+            "Copy to Clipboard", "Paste to Safari", "Copy Text", "Paste Text to Safari", "Paste Text As…",
+            "Select to Paste Several",
+        ])
         #expect(model.performShortcut("t"))
         #expect(clipboard.writes.last == .text(Self.words) && paster.pasted.count == 1)
         pasteSettings.copyInstead = false
@@ -1164,7 +1175,7 @@ struct ClipboardScreenModelTests {
         frontApps.current = nil
         model.pop()
         let untargeted = try open()
-        #expect(leadingTitles(untargeted) == ["Copy to Clipboard", "Copy Text", "Paste Text As…"])
+        #expect(leadingTitles(untargeted) == ["Copy to Clipboard", "Copy Text", "Paste Text As…", "Select to Paste Several"])
         #expect(model.performShortcut("t"))
         #expect(clipboard.writes.count == 4 && clipboard.writes.last == .text(Self.words))
     }
@@ -1233,7 +1244,8 @@ struct ClipboardScreenModelTests {
         store.setImageText(Self.words, forImageFile: try #require(item.imageFile))
         #expect(model.actionsVisible)
         let added = model.filteredActions.map(\.id).filter { !before.contains($0) }
-        #expect(added == ["paste-plain", "copy-plain", "paste-as"] && model.filteredActions.count == before.count + 3)
+        #expect(added == ["paste-plain", "copy-plain", "paste-as", "select"])
+        #expect(model.filteredActions.count == before.count + 4)
         #expect(model.filteredActions[model.actionSelection].id == "delete")
 
         model.performPrimary()
@@ -1344,10 +1356,10 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         #expect(leadingTitles(screen) == [
             "Paste to Safari", "Copy to Clipboard", "Paste Text to Safari", "Copy Text", "Copy QR Code Text",
-            "Open Link to example.com", "Paste Text As…",
+            "Open Link to example.com", "Paste Text As…", "Select to Paste Several",
         ])
-        #expect(actionIDs(screen).dropFirst(4).prefix(4) == ["copy-code:0", "open-code:0", "paste-as", "pin"])
-        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d", "j"])
+        #expect(actionIDs(screen).dropFirst(4).prefix(5) == ["copy-code:0", "open-code:0", "paste-as", "select", "pin"])
+        #expect(screen.shortcuts.map(\.key) == ["t", "p", "o", "e", "r", "d", "j", "s"])
         let codeActions = screen.selectedResult?.actions.filter { $0.id.contains("-code:") } ?? []
         #expect(codeActions.count == 2 && codeActions.allSatisfy { model.keyLabel(for: $0) == nil })
         #expect(model.footerPrimaryTitle == "Paste to Safari" && model.footerShortcuts.map(\.title) == ["Copy Text"])
@@ -1558,7 +1570,7 @@ struct ClipboardScreenModelTests {
         recordFormatted()
         let item = try #require(store.history.items.first)
         let screen = try open()
-        #expect(screen.shortcuts.map(\.key) == [ScreenShortcut.shiftReturn, "p", "e", "r", "d", "j"])
+        #expect(screen.shortcuts.map(\.key) == [ScreenShortcut.shiftReturn, "p", "e", "r", "d", "j", "s"])
         let actions = try #require(screen.selectedResult?.actions)
         #expect(actions.first { $0.id == "edit" } == ResultAction(
             id: "edit", title: "Edit Clip", effect: .pushScreen(.clipEditor, query: "edit:\(item.id.uuidString)")

@@ -210,6 +210,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     pasteSettings: pasteSettings,
                     open: { $0.forEach { performer.perform(.open($0)) } },
                     dismiss: { weakModel?.onDismiss?() },
+                    askForAccess: { weakModel?.push(.pasteAccess, query: "") },
                     readImageText: { [weak reader] in reader?.read(selected: $0) }
                 )
             case .snippets:
@@ -278,6 +279,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     weakModel?.pop()
                 }
             case .pasteAs:
+                if query == ClipboardScreenModel.selectionQuery {
+                    // The list with the selected clips is still on top here.
+                    return (weakModel?.top as? ClipboardScreenModel)?.makeSelectionPasteAs()
+                }
                 return PasteAsScreenModel.make(
                     query: query,
                     store: clipboardStore,

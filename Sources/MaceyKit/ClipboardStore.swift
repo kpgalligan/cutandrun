@@ -394,6 +394,13 @@ public final class ClipboardStore {
         commit(candidate)
     }
 
+    /// Moves clips pasted together to the top of the list, in the order of `ids`, with one save.
+    public func moveToTop(ids: [UUID], at date: Date) {
+        var candidate = history
+        guard candidate.moveToTop(ids: ids, at: date) else { return }
+        commit(candidate)
+    }
+
     public func remove(id: UUID) {
         var candidate = history
         guard let removed = candidate.remove(id: id) else { return }

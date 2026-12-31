@@ -162,15 +162,7 @@ public final class PasteAsScreenModel: ScreenModel, PasteSource {
     }
 
     fileprivate static func text(of item: ClipItem) -> String? {
-        switch item.kind {
-        case .text, .code, .link, .color:
-            return item.text
-        case .image:
-            guard case .found(let text) = item.imageTextState else { return nil }
-            return text
-        case .file:
-            return nil
-        }
+        ClipJoin.text(of: item)
     }
 
     /// Filters the changes by title. A change selects the first row.

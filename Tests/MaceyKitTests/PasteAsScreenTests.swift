@@ -60,6 +60,7 @@ struct PasteAsScreenTests {
                     pasteSettings: pasteSettings,
                     open: { _ in },
                     dismiss: { launcher?.onDismiss?() },
+                    askForAccess: {},
                     readImageText: { _ in },
                     imagePower: { .power },
                     now: { clock.now }
@@ -156,7 +157,8 @@ struct PasteAsScreenTests {
             id: "paste-as", title: "Paste As…", effect: .pushScreen(.pasteAs, query: item.id.uuidString)
         )
         #expect(model.top.selectedResult?.actions.first { $0.id == "paste-as" } == action)
-        #expect(model.top.shortcuts.last == ScreenShortcut(key: "j", title: "Paste As", action: action, showsHint: false))
+        #expect(model.top.shortcuts.first { $0.key == "j" }
+            == ScreenShortcut(key: "j", title: "Paste As", action: action, showsHint: false))
         #expect(model.keyLabel(for: action) == "Cmd J")
 
         model.actionsVisible = true

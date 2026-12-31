@@ -255,7 +255,7 @@ struct SearchBar: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
             if pushed || model.actionsVisible || model.previewURL != nil {
-                Text("Esc to go back")
+                Text(model.escapeHint)
                     .font(.system(size: Theme.chipFontSize))
                     .foregroundStyle(Theme.secondaryText)
                     .fixedSize()

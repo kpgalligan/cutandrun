@@ -19,6 +19,11 @@ struct ClipboardView: View {
     let model: LauncherModel
     let screen: ClipboardScreenModel
 
+    private static let pickedSectionHeight: CGFloat = 200
+    private static let pickedSectionGap: CGFloat = 8
+    /// One id for the text of the selected clips, whatever clips make it.
+    private static let pickedPreviewID = UUID()
+
     var body: some View {
         if screen.isEnabled {
             VStack(spacing: 0) {
@@ -135,6 +140,7 @@ struct ClipboardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             let selectedID = screen.selectedItem?.id
+            let pickCount = screen.picks.count
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -145,13 +151,24 @@ struct ClipboardView: View {
                             case .clip(let item):
                                 let excerpt = item.name == nil ? item.imageTextExcerpt(matching: screen.query) : nil
                                 let title = excerpt ?? item.rowTitle
-                                ClipRow(item: item, title: title, selected: item.id == selectedID, calendar: screen.calendar)
+                                ClipRow(
+                                    item: item,
+                                    title: title,
+                                    selected: item.id == selectedID,
+                                    pickNumber: screen.pickNumber(of: item.id),
+                                    pickCount: pickCount,
+                                    calendar: screen.calendar
+                                )
                                     .id(item.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
                                         model.actionsVisible = false
-                                        screen.select(id: item.id)
-                                        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                        let event = NSApp.currentEvent
+                                        if screen.click(
+                                            id: item.id,
+                                            command: event?.modifierFlags.contains(.command) == true,
+                                            clickCount: event?.clickCount ?? 1
+                                        ) {
                                             model.performPrimary()
                                         }
                                     }
@@ -181,14 +198,22 @@ struct ClipboardView: View {
 
     @ViewBuilder
     private var previewColumn: some View {
-        if let item = screen.selectedItem {
+        if let picked = screen.picked {
             VStack(spacing: Theme.clipPreviewGap) {
-                previewBox(item)
-                    .padding(.vertical, Theme.clipBoxPaddingVertical)
-                    .padding(.horizontal, Theme.clipBoxPaddingHorizontal)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(RoundedRectangle(cornerRadius: Theme.clipBoxRadius).fill(Theme.raisedSurface))
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.clipBoxRadius))
+                if let item = screen.selectedItem {
+                    boxed(previewBox(item, takesPageKeys: false))
+                    pickedSection(picked)
+                        .frame(height: Self.pickedSectionHeight)
+                } else {
+                    pickedSection(picked)
+                }
+            }
+            .padding(.top, Theme.clipPreviewPaddingTop)
+            .padding(.horizontal, Theme.clipPreviewPaddingHorizontal)
+            .padding(.bottom, Theme.clipPreviewPaddingBottom)
+        } else if let item = screen.selectedItem {
+            VStack(spacing: Theme.clipPreviewGap) {
+                boxed(previewBox(item, takesPageKeys: true))
                 VStack(spacing: 0) {
                     ForEach(item.details(now: screen.now(), calendar: screen.calendar), id: \.label) { detail in
                         HStack(spacing: 16) {
@@ -221,8 +246,53 @@ struct ClipboardView: View {
         }
     }
 
+    private func boxed(_ content: some View) -> some View {
+        content
+            .padding(.vertical, Theme.clipBoxPaddingVertical)
+            .padding(.horizontal, Theme.clipBoxPaddingHorizontal)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: Theme.clipBoxRadius).fill(Theme.raisedSurface))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.clipBoxRadius))
+    }
+
+    /// The clips selected to be pasted together: how many, the text Return writes and what to know about it.
+    private func pickedSection(_ picked: PickedClips) -> some View {
+        VStack(alignment: .leading, spacing: Self.pickedSectionGap) {
+            HStack(spacing: Self.pickedSectionGap) {
+                Text(picked.headline)
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                Button("Deselect All") {
+                    model.actionsVisible = false
+                    screen.deselectAll()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize()
+                // Typing stays in the search field.
+                .focusable(false)
+            }
+            .font(.system(size: Theme.captionFontSize, weight: .medium))
+            boxed(ClipTextPreview(
+                screen: screen,
+                id: Self.pickedPreviewID,
+                text: picked.preview.text,
+                monospaced: picked.monospaced,
+                takesPageKeys: true
+            ))
+            ForEach(picked.notes, id: \.self) { note in
+                Text(note)
+                    .font(.system(size: Theme.captionFontSize))
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     @ViewBuilder
-    private func previewBox(_ item: ClipItem) -> some View {
+    private func previewBox(_ item: ClipItem, takesPageKeys: Bool) -> some View {
         switch item.kind {
         case .text, .code, .link, .file:
             ClipTextPreview(
@@ -231,7 +301,8 @@ struct ClipboardView: View {
                 text: item.kind == .file
                     ? item.filePaths.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")
                     : item.text,
-                monospaced: item.kind != .text
+                monospaced: item.kind != .text,
+                takesPageKeys: takesPageKeys
             )
         case .color:
             VStack(spacing: 14) {
@@ -257,7 +328,9 @@ struct ClipboardView: View {
                 ClipImagePreview(id: item.id, url: screen.store.imageURL(for: item))
                 if let text = screen.imagePreviewText(for: item) {
                     Rectangle().fill(Theme.divider).frame(height: 1)
-                    ClipTextPreview(screen: screen, id: item.id, text: text, monospaced: false)
+                    ClipTextPreview(
+                        screen: screen, id: item.id, text: text, monospaced: false, takesPageKeys: takesPageKeys
+                    )
                         .frame(height: Theme.clipImageTextHeight)
                 } else if let note = screen.imageTextNote(for: item) {
                     Text(note)
@@ -273,12 +346,14 @@ struct ClipboardView: View {
     }
 }
 
-/// The whole text of the selected clip. Connects the screen's Page Up and Page Down to the view.
+/// The whole text of the selected clip, or the text of the clips to paste together. With `takesPageKeys` it
+/// connects the screen's Page Up and Page Down to the view.
 private struct ClipTextPreview: NSViewRepresentable {
     let screen: ClipboardScreenModel
     let id: UUID
     let text: String
     let monospaced: Bool
+    let takesPageKeys: Bool
 
     func makeNSView(context: Context) -> ClipPreviewScrollView {
         ClipPreviewScrollView()
@@ -286,17 +361,24 @@ private struct ClipTextPreview: NSViewRepresentable {
 
     func updateNSView(_ view: ClipPreviewScrollView, context: Context) {
         view.show(id: id, text: text, monospaced: monospaced)
+        guard takesPageKeys else { return }
         screen.onScrollPreview = { [weak view] pages in
             view?.scroll(pages: pages)
         }
     }
 }
 
-/// One 40pt clip row: kind tile (or a colour swatch), title and copy time.
+/// One 40pt clip row: kind tile (or a colour swatch), title, place among the clips to paste together and copy
+/// time.
 private struct ClipRow: View {
+    private static let badgePadding: CGFloat = 6
+    private static let badgeHeight: CGFloat = 18
+
     let item: ClipItem
     let title: String
     let selected: Bool
+    let pickNumber: Int?
+    let pickCount: Int
     let calendar: Calendar
 
     var body: some View {
@@ -314,6 +396,16 @@ private struct ClipRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let pickNumber {
+                Text(String(pickNumber))
+                    .font(.system(size: Theme.clipTimeFontSize, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(selected ? Theme.accent : Color.white)
+                    .padding(.horizontal, Self.badgePadding)
+                    .frame(height: Self.badgeHeight)
+                    .background(Capsule().fill(selected ? Color.white : Theme.accent))
+                    .fixedSize()
+                    .accessibilityLabel(ClipboardScreenModel.pickLabel(number: pickNumber, of: pickCount))
+            }
             Text(item.timeLabel(calendar: calendar))
                 .font(.system(size: Theme.clipTimeFontSize).monospacedDigit())
                 .foregroundStyle(selected ? Theme.selectedSecondaryText : Theme.secondaryText)

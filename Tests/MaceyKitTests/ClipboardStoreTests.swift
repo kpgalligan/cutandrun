@@ -375,6 +375,25 @@ struct ClipboardStoreTests {
         #expect(store.revision == 3 && store.history.items.isEmpty)
     }
 
+    @Test func severalClipsMoveWithOneSave() throws {
+        let store = enabledStore()
+        for (index, text) in ["c", "b", "a"].enumerated() {
+            store.record(.text(text), source: nil, at: now + Double(index))
+        }
+        let ids = store.history.items.map(\.id)
+        let revision = store.revision
+        let copies = store.copiesRecorded
+
+        store.moveToTop(ids: [ids[2], ids[1]], at: now + 9)
+        #expect(store.revision == revision + 1 && store.copiesRecorded == copies)
+        #expect(store.history.items.map(\.text) == ["c", "b", "a"])
+        #expect(makeStore().history.items.map(\.text) == ["c", "b", "a"])
+
+        store.moveToTop(ids: [UUID()], at: now + 10)
+        store.moveToTop(ids: [], at: now + 10)
+        #expect(store.revision == revision + 1)
+    }
+
     @Test func copiesRecordedCountsOnlySavedCopies() throws {
         let store = enabledStore()
         #expect(store.copiesRecorded == 0)

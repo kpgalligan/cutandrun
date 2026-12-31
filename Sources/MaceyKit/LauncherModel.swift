@@ -425,11 +425,20 @@ public final class LauncherModel {
         removed.teardown()
     }
 
+    /// What the search bar says Esc does on a pushed screen, or with the action list or a preview open.
+    var escapeHint: String {
+        guard previewURL == nil, !actionsVisible, let clipboard = top as? ClipboardScreenModel,
+              !clipboard.picks.isEmpty else { return "Esc to go back" }
+        return "Esc to deselect all"
+    }
+
     public func escape() {
         if previewURL != nil {
             preview = nil
         } else if actionsVisible {
             actionsVisible = false
+        } else if (top as? ClipboardScreenModel)?.deselectAll() == true {
+            return
         } else if stack.count > 1 {
             (top as? ScriptInputScreenModel)?.stopRun()
             pop()
