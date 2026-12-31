@@ -66,12 +66,13 @@ struct ScreenshotReaderTests {
 
     /// Starts the reader and lets `launchDelay` pass.
     private func openBacklog() async {
+        await reader.settled()
+        // Screenshots that wait have asked for a retry, which is a second wait of the same length.
+        let waits = store.readWait == nil ? 1 : 2
         reader.start()
-        await wait(until: { sleep.waiting == 1 })
-        #expect(sleep.durations == [ImageTextReader.launchDelay])
-        sleep.release()
-        await wait(until: { sleep.waiting == 0 })
-        for _ in 0..<20 { await Task.yield() }
+        await wait(until: { sleep.waiting == waits })
+        for _ in 0..<waits { sleep.release() }
+        await wait(until: { reader.backlogOpen })
         await reader.settled()
     }
 

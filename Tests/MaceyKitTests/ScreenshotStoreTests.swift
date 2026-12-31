@@ -50,7 +50,7 @@ struct ScreenshotFixture {
                 Issue.record("nothing happened", sourceLocation: location)
                 return
             }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
         }
     }
 }

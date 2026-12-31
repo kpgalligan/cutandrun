@@ -22,7 +22,7 @@ public final class ScreenshotReader {
     private var new: Set<UUID> = []
     /// Those whose file was not what the index says. Not tried again before a look says more.
     private var parked: Set<UUID> = []
-    private var backlogOpen = false
+    private(set) var backlogOpen = false
     private var retryScheduled = false
     private var loop: Task<Void, Never>?
     /// Ends the wait after an older screenshot: true when it passed, false when another one goes first.
