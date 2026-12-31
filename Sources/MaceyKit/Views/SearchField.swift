@@ -159,7 +159,7 @@ struct SearchTextField: NSViewRepresentable {
         func handleNewline(event: NSEvent?) -> Bool {
             let ignoresRepeats: [ScreenID?] = [
                 .scriptInput, .pasteAccess, .clipboardHistory, .clipEditor, .clipDeletion, .aiPrompts, .aiPromptRun,
-                .emojiPicker,
+                .emojiPicker, .pasteAs,
             ]
             if ignoresRepeats.contains(model.topScreenID),
                let event, event.type == .keyDown, event.isARepeat {

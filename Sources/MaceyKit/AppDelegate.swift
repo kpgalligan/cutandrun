@@ -277,6 +277,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 ) {
                     weakModel?.pop()
                 }
+            case .pasteAs:
+                return PasteAsScreenModel.make(
+                    query: query,
+                    store: clipboardStore,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster,
+                    pasteSettings: pasteSettings,
+                    dismiss: { weakModel?.onDismiss?() }
+                )
             case .clipDeletion:
                 return ClipDeletionScreenModel.make(store: clipboardStore, onClose: { weakModel?.pop() })
             case .aiPrompts:

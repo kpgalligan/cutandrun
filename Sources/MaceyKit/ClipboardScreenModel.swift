@@ -8,6 +8,7 @@ public enum ClipboardCommand {
     public static let copy = "copy"
     public static let pastePlain = "paste-plain"
     public static let copyPlain = "copy-plain"
+    public static let pasteAs = "paste-as"
     public static let pin = "pin"
     public static let unpin = "unpin"
     public static let open = "open"
@@ -299,6 +300,9 @@ public final class ClipboardScreenModel: ScreenModel {
             actions += imageTextActions
         }
         actions += codeActions(item)
+        if let pasteAs = pasteAsAction(item) {
+            actions.append(pasteAs)
+        }
         actions.append(pinAction(item))
         if let open = openAction(item) {
             actions.append(open)
@@ -369,6 +373,9 @@ public final class ClipboardScreenModel: ScreenModel {
         shortcuts.append(ScreenShortcut(key: "e", title: "Edit", action: editAction(item), showsHint: false))
         shortcuts.append(ScreenShortcut(key: "r", title: "Rename", action: renameAction(item), showsHint: false))
         shortcuts.append(ScreenShortcut(key: "d", title: "Delete", action: deleteAction, showsHint: false))
+        if let pasteAs = pasteAsAction(item) {
+            shortcuts.append(ScreenShortcut(key: "j", title: "Paste As", action: pasteAs, showsHint: false))
+        }
         return shortcuts
     }
 
@@ -536,6 +543,16 @@ public final class ClipboardScreenModel: ScreenModel {
         clipboard.write(payload)
         paster.paste(into: target)
         store.moveToTop(id: item.id, at: now())
+    }
+
+    /// nil when the clip has no text to change.
+    private func pasteAsAction(_ item: ClipItem) -> ResultAction? {
+        guard PasteAsScreenModel.offers(item) else { return nil }
+        return ResultAction(
+            id: ClipboardCommand.pasteAs,
+            title: item.kind == .image ? "Paste Text As…" : "Paste As…",
+            effect: .pushScreen(.pasteAs, query: item.id.uuidString)
+        )
     }
 
     private func pinAction(_ item: ClipItem) -> ResultAction {
